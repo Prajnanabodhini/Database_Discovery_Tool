@@ -684,12 +684,13 @@ METADATA_COMPLETENESS_QUERIES: tuple[QuerySpec, ...] = (
                    DB_NAME() AS database_name, sp.target_object_id,
                    OBJECT_SCHEMA_NAME(sp.target_object_id) AS target_schema,
                    OBJECT_NAME(sp.target_object_id) AS target_object,
-                   sp.object_id AS policy_object_id, sp.predicate_id,
+                   sp.object_id AS policy_object_id,
+                   sp.security_predicate_id AS predicate_id,
                    sp.predicate_type_desc AS predicate_type,
                    sp.operation_desc, pol.is_enabled
             FROM sys.security_predicates AS sp
             JOIN sys.security_policies AS pol ON pol.object_id = sp.object_id
-            ORDER BY target_schema, target_object, sp.predicate_id
+            ORDER BY target_schema, target_object, sp.security_predicate_id
         """,
     ),
 )

@@ -51,6 +51,32 @@ class MetadataCompletenessTests(unittest.TestCase):
                 self.assertTrue(query.output_folder)
                 self.assertTrue(query.output_name.endswith(".csv"))
 
+    def test_security_predicates_uses_documented_catalogue_columns(self) -> None:
+        query = next(item for item in METADATA_QUERIES if item.name == "security_predicates")
+        sql = " ".join(query.sql.split()).casefold()
+
+        self.assertIn("sp.security_predicate_id as predicate_id", sql)
+        self.assertNotIn("sp.predicate_id", sql)
+        self.assertIn(
+            "join sys.security_policies as pol on pol.object_id = sp.object_id",
+            sql,
+        )
+        self.assertIn("pol.is_enabled", sql)
+        self.assertNotIn("sp.is_enabled", sql)
+        self.assertIn(
+            "order by target_schema, target_object, sp.security_predicate_id",
+            sql,
+        )
+        self.assertEqual(
+            query.columns,
+            (
+                "server_name", "database_name", "target_object_id",
+                "target_schema", "target_object", "policy_object_id",
+                "predicate_id", "predicate_type", "operation_desc",
+                "is_enabled",
+            ),
+        )
+
     def test_every_family_artifact_has_contract_and_capability(self) -> None:
         artifacts = set(REQUIRED_OUTPUTS) | set(EXTRA_OUTPUTS)
         capability_artifacts = {
@@ -94,6 +120,14 @@ class MetadataCompletenessTests(unittest.TestCase):
                     return [{"schema_name": "dbo", "object_name": "Student", "object_id": 1, "column_id": 1, "column_name": "Id"}]
                 if query.name == "database_files":
                     return [{"server_name": "[SANITIZED]", "database_name": "SchoolERP", "file_id": 1, "file_name": "SchoolERP", "file_type": "ROWS"}]
+                if query.name == "security_predicates":
+                    return [{
+                        "server_name": "[SANITIZED]", "database_name": "SchoolERP",
+                        "target_object_id": 1, "target_schema": "dbo",
+                        "target_object": "Student", "policy_object_id": 8,
+                        "predicate_id": 2, "predicate_type": "FILTER",
+                        "operation_desc": "ALL", "is_enabled": 0,
+                    }]
                 if query.name == "database_scoped_configurations":
                     raise RuntimeError("Invalid object name 'sys.database_scoped_configurations'")
                 if query.name == "statistics":
@@ -105,9 +139,20 @@ class MetadataCompletenessTests(unittest.TestCase):
             states = {row["query_name"]: row["status"] for row in run.data["metadata_feature_support"]}
             self.assertEqual(states["database_files"], "PRESENT")
             self.assertEqual(states["filegroups"], "ABSENT")
+            self.assertEqual(states["security_predicates"], "PRESENT")
             self.assertEqual(states["statistics"], "INACCESSIBLE")
             self.assertEqual(states["database_scoped_configurations"], "UNSUPPORTED")
             self.assertEqual(states["security_principals"], "DISABLED")
+            self.assertEqual(
+                run.data["security_predicates"],
+                [{
+                    "server_name": "[SANITIZED]", "database_name": "SchoolERP",
+                    "target_object_id": 1, "target_schema": "dbo",
+                    "target_object": "Student", "policy_object_id": 8,
+                    "predicate_id": 2, "predicate_type": "FILTER",
+                    "operation_desc": "ALL", "is_enabled": 0,
+                }],
+            )
             for query in METADATA_QUERIES + SECURITY_METADATA_QUERIES:
                 self.assertTrue((run.root / query.output_folder / query.output_name).is_file())
             overview = run.artifact("MSSQL_FEATURE_SUPPORT_OVERVIEW.csv")

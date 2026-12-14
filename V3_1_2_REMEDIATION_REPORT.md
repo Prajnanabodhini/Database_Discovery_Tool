@@ -1,5 +1,109 @@
 # V3.1.2 Remediation Report
 
+## Current reconciled Prompt 01-02 status (2026-12-15)
+
+This section supersedes the stale candidate snapshot immediately below it. It
+does not rewrite that earlier execution record.
+
+### Baseline and candidate identity
+
+- Formal reference baseline: `7259de1ebfc32aee6b24105685de40fc7edcb760`,
+  the remote merge commit titled `V3.1.1 hardening`.
+- Tree-equivalent local parent: `3afe99bd8cc00b21b0b625c3ee735ba77f37f31c`.
+  GitHub comparison reports zero changed files between the two commits, with
+  `3afe99b` as the merge base. The difference is merge topology only.
+- Owner decision: on 2026-12-15 the owner explicitly accepted `3afe99b` as the
+  tree-equivalent remediation baseline. No rebase, merge, history rewrite or
+  local Git-object fetch is required for baseline scope.
+- Current branch/head: `v3.1.1-hardening` at
+  `a4e780dfc24d35a987d51102fc68441d5da73fcd`, tracking
+  `origin/v3.1.1-hardening` at exactly zero ahead and zero behind.
+- Exact implementation candidate: `4b4245fe5c93d94d5e8f084f7ade72e1e7ac818b`.
+  The head commit after it is the documentation-only Prompt 13 CI record.
+
+### Fresh working-tree and corpus inventory
+
+This is a new measurement, not the historical count recorded before the
+candidate checkpoint:
+
+| Item | Reconciled result |
+|---|---|
+| Git-tracked files | 247 |
+| Tracked plus non-ignored untracked files | 249 |
+| Modified tracked files | 2: `Prompts/README.md` and this report |
+| Untracked non-ignored files | 2: governance errata and local `.vscode/settings.json` |
+| Candidate governance scope | Errata and current report/authority update; `.vscode/` excluded as local configuration |
+| Ignored private/runtime scope | `.env`, `.venv/`, `output/`, and `git_export/`; none is tracked or approved for publication |
+
+Five prompt-pack directories remain present: four historical generations plus
+the active v3.1.2 pack. Historical implementation reports, file audits,
+operator/runtime/safety documents, CI workflow, launchers, source, tests and
+Web assets remain preserved. The sequential Prompt 01 review and later Prompt
+12 independent audit covered the actual candidate corpus; the present
+reconciliation does not falsely claim a new manual reread of every unchanged
+file. No inaccessible changed text file or changed binary was recorded by the
+Prompt 12 audit.
+
+The active pack contains 25 files. Its 24 checksum entries were reverified with
+zero missing, mismatched or malformed entries. The original pack was not edited.
+`Prompts/V3_1_2_PROMPT_PACK_ERRATA.md` records two numbering clarifications
+outside the checksum boundary, and `Prompts/README.md` links that errata.
+
+### Baseline offline evidence and limitations
+
+The connected GitHub API independently verified baseline workflow run
+`34145428309`, `Offline developer quality gate`, run 10, for baseline SHA
+`7259de1ebfc32aee6b24105685de40fc7edcb760`. Job `101816324000`,
+`Windows / Python 3.11 / offline`, completed successfully. Checkout, Python
+setup, clean-root assertion, dependency installation, compile/import sanity,
+offline regression suite, post-suite no-runtime-evidence assertion and all
+post steps completed successfully.
+
+The old raw job log is no longer available through the connected API, so the
+master contract's `192 passed, 2 skipped, 251 subtests` remains explicitly a
+historical count rather than a newly retrieved result. The baseline run's
+successful step conclusions are verified; its detailed count is not
+independently reasserted. The original Prompt 02 raw local command log was not
+persisted in this report. Later Prompt 11-13 sections contain the permanent
+synthetic regressions, complete candidate suite and exact-candidate CI rather
+than presenting them as baseline evidence.
+
+No Prompt 01-02 live database connection, real `.env` load, database evidence
+write, Git write or runtime-root creation occurred. The system Python's missing
+test/runtime dependencies were an environment limitation, not a product test
+failure; the approved project virtual environment was used for executable
+offline gates.
+
+### Finding-to-source and reproducer scope
+
+| Finding | Owning source | Permanent synthetic reproducer family |
+|---|---|---|
+| A-01 recursive/indirect read safety | `profiling/read_safety.py`, sampler/profile/relationship orchestration | `tests/test_read_safety.py`, `tests/test_sampler.py` |
+| A-02 derivative publication privacy | `git_export.py`, `publication_contract.py`, `evidence_safety.py` | `tests/test_git_export_policy.py` |
+| A-03 fail-closed masked samples | `git_export.py`, `evidence_safety.py` | masked-only edge cases and tamper tests in `tests/test_git_export_policy.py` |
+| A-04 comparison availability | `comparison/availability.py`, loaders/engine/exporters | `tests/test_comparison.py` |
+| A-05 native extrema | `profiling/extrema.py`, `profiling/stages.py` | `tests/test_profiling_extrema.py` |
+| A-06 database allowlist | `config.py`, CLI, connection and Web boundaries | `tests/test_database_allowlist.py` |
+| A-07 truthful lifecycle | `lifecycle.py`, fullrun/reporting/inventory/registry consumers | `tests/test_run_lifecycle.py`, CLI lifecycle tests |
+| A-08 exception-safe cleanup | `connection.py` and caller lifecycle propagation | `tests/test_connection_lifecycle.py` |
+
+This mapping authorizes only the targeted A-01 through A-08 remediation and
+direct protected-invariant regressions. It does not authorize unrelated feature
+work, publication, deployment or database mutation.
+
+### Acceptance B01-B06 reconciliation
+
+| ID | Evidence | Status |
+|---|---|---|
+| B01 | Remote baseline, tree-equivalent parent, accepted topology, current branch/head/upstream, exact implementation SHA, dirty state and fresh inventory are recorded above. | PASS |
+| B02 | All prompt generations and prior reports are preserved; the sequential review and later full candidate audit covered source/tests/docs/assets. Missing original Prompt 02 raw logs and unavailable old CI detail are disclosed rather than reconstructed. | PASS |
+| B03 | Active pack has 25 files and 24/24 verified checksum entries; historical packs remain present and the external errata leaves protected bytes unchanged. | PASS |
+| B04 | Exact baseline Windows/Python 3.11 run/job/required-step success is independently verified. The historical test count and missing original local stdout are explicitly distinguished from new execution evidence. | PASS |
+| B05 | Baseline and Prompt 01-02 evidence used no live settings, SQL connection or runtime evidence; CI clean-root assertions passed. | PASS |
+| B06 | All eight findings are mapped to actual owning source and permanent reproducer families, with the targeted protected scope accepted. | PASS |
+
+Prompt 01-02 / B01-B06 reconciliation: **PASS WITH DISCLOSED HISTORICAL-LOG LIMITATIONS**. No Git write, database connection or application-code change was made during this reconciliation. Subsequent prompt gates remain subject to the newly identified RLS catalogue defect and its ordered remediation.
+
 ## Current candidate
 
 - Repository: `Database_Discovery_Tool`
@@ -417,3 +521,372 @@ The previously observed green run `34144254035` belonged to parent SHA `3afe99bd
 Prompt 13 / T13-T16: **PASS**. The exact implementation candidate is committed, pushed, and green on the required Windows/Python 3.11 offline workflow. This report update is documentation-only; it does not change the tested production or test tree.
 
 **STOP. Do not start Prompt 14.** Overall v3.1.2 freeze status remains **NOT READY TO FREEZE**.
+
+## Prompt 14 separately authorized DB1 read-only validation
+
+- Predecessor: Prompt 13 / T13-T16 passed. Current branch `v3.1.1-hardening` is synchronized with `origin/v3.1.1-hardening` at documentation-only head `a4e780dfc24d35a987d51102fc68441d5da73fcd`; the production/test candidate remains `4b4245fe5c93d94d5e8f084f7ade72e1e7ac818b`.
+- Exact-head CI: GitHub Actions run `49288850041`, `Offline developer quality gate` run 12, is `completed/success` for current head `a4e780dfc24d35a987d51102fc68441d5da73fcd`.
+- Local state: no tracked change existed when Prompt 14 started. Pre-existing local `.vscode/` remains untracked and out of scope.
+- Authorization received: permission to start Prompt 14 and evaluate its gate.
+- Live DB1 authorization: incomplete. The owner has not yet supplied the mandatory current confirmations for the exact locally configured DB1 target, dedicated least-privilege reader, operational window, permitted modes, effective thresholds/timeouts, and private evidence handling.
+- Existing local `.env` presence is not authorization. Its values were not printed, copied into the report, or treated as approval.
+
+### Safety outcome
+
+No live connection, connection test, SQL execution, database identity lookup, metadata scan, profile, export, regeneration, comparison, runtime-root creation, permission change, or credential request occurred. DB2 and full-readonly were not attempted. No Git write was performed for Prompt 14.
+
+### Acceptance V01-V06
+
+| ID | Evidence | Status |
+|---|---|---|
+| V01 | Prompt-start permission exists, but DB1-specific least-privilege, scope, window, mode, threshold/timeout and evidence-handling authorization is incomplete. | BLOCKED |
+| V02 | Dry-run, authorized connection identity and metadata sequence cannot begin before V01. | NOT RUN |
+| V03 | DB1 metadata+logic validation cannot begin before V01 and the ordered metadata gate. | NOT RUN |
+| V04 | Safe-profile was not explicitly authorized and was not attempted. | NOT RUN |
+| V05 | No live evidence exists to audit because the authorization gate blocked all DB activity. | NOT RUN |
+| V06 | The authorization limitation is disclosed; DB2 and full-readonly were not attempted, and no live branch is claimed exercised. | PASS |
+
+### Prompt 14 decision
+
+Prompt 14 / V01-V06: **BLOCKED** at the mandatory authorization gate. Before any live action, the owner must confirm—without placing credentials in chat—that the already-configured local DB1 target is exact, the configured identity is a dedicated least-privilege reader, the safe operational window is open, which of `metadata`, `metadata+logic`, and optional `safe-profile` are permitted, that existing bounded thresholds/timeouts and hard ceilings must not be increased, and that evidence remains private/local with only sanitized reporting (plus whether a local Git export is separately authorized).
+
+**STOP. Do not connect to DB1 and do not start Prompt 15.** Overall v3.1.2 freeze status remains **NOT READY TO FREEZE**.
+
+### Prompt 14 authorized continuation - supersedes the initial authorization snapshot above
+
+- The owner subsequently authorized DB1 under the listed mandatory conditions, confirming the exact locally configured target, dedicated least-privilege reader, open operational window, unchanged bounded thresholds/timeouts, and private local evidence with sanitized reporting.
+- Authorized modes: `metadata` and `metadata+logic`. `safe-profile`, full-readonly, local Git export, publication and DB2 were not explicitly authorized and remain forbidden.
+- The local allowlist contains two configured targets. Only its first exact entry was selected internally and is reported as `DB1`; the second entry was neither connected to nor queried. No server, database, login or password value was printed or copied into this report.
+
+#### Preflight, dry-run and connection gate
+
+- Configuration validation passed with trusted authentication, server-name sanitization, one concurrent job and a 60-second query timeout. `output/` and `git_export/` are distinct ordinary directories, and the fixed drive reported approximately 968 GB available.
+- The DB1-scoped metadata dry-run passed: 37 registered queries, zero unsafe queries and `connection_attempted=false`.
+- The first local Python 3.11 connection command stopped before a connection because `pyodbc` was unavailable. It created no evidence and sent no SQL. The existing project Python 3.13 environment contained the already-installed binding and was used without installing or downloading anything.
+- The authorized DB1 connection check then passed. `connection_identity`, `server_capabilities` and `database_capabilities` each returned one row; the database identity matched the exact selected allowlist entry, server names were sanitized and login names were redacted.
+
+#### Metadata-only evidence review
+
+Private run alias `DB1-METADATA-1` completed as `COMPLETE_WITH_WARNINGS` / `SUCCESS_WITH_WARNINGS`, with `COMPLETE` discovery coverage and all 20 expected stages accounted. Fourteen stages passed and six data/profile/logic stages were correctly `SKIPPED_BY_MODE`; there were no missing, failed, unexpected or duplicate stages. The pre-run safety record confirms registered SQL safe, masking enabled, positive timeout and positive large-table threshold.
+
+The independent local integrity check verified all 162 checksum entries with zero missing, mismatched or malformed records. No Git export, regeneration, comparison, publication, source mutation or DB2/full-readonly action occurred.
+
+One contained metadata query warning materially changes coverage. The `security_predicates` query returned SQL Server error 207 because the target catalogue does not expose the expected `predicate_id` column. The error was recorded and the `row_level_security_read_safety` evidence category is truthfully `UNSUPPORTED`; it is not a permission or timeout error. This limitation requires explicit operator acceptance before `metadata+logic` may begin. No RLS safety branch is claimed live-tested.
+
+#### Current acceptance V01-V06
+
+| ID | Evidence | Status |
+|---|---|---|
+| V01 | Current DB1-specific target, least privilege, scope, window, unchanged limits and private evidence handling were confirmed; DB1-only selection was enforced. | PASS |
+| V02 | DB1 dry-run and identity/capability check passed. Metadata completed with 20/20 coverage and verified checksums, but the RLS catalogue warning requires operator acceptance before this row can close. | BLOCKED |
+| V03 | DB1 metadata+logic has not run because the ordered metadata warning-acceptance gate is open. | NOT RUN |
+| V04 | Safe-profile was not explicitly authorized and was not attempted. | NOT RUN |
+| V05 | Metadata manifest/lifecycle and 162 checksums were independently audited; the final DB1 evidence audit remains open until the authorized sequence ends. | NOT RUN |
+| V06 | The unsupported RLS catalogue coverage and unexercised safe-profile branch are disclosed; DB2/full-readonly were not attempted. | PASS |
+
+Prompt 14 / V01-V06 remains **BLOCKED** pending explicit operator acceptance of the contained `security_predicates` / RLS catalogue limitation. If accepted, continue with DB1 `metadata+logic` only. Do not run `safe-profile` or create a local Git export without new explicit authorization.
+
+**STOP. Do not run metadata+logic and do not start Prompt 15 until the warning is accepted.** Overall v3.1.2 freeze status remains **NOT READY TO FREEZE**.
+
+### Prompt 14 final continuation - supersedes the warning-acceptance stop above
+
+The operator explicitly accepted the contained `security_predicates` / RLS catalogue limitation and authorized DB1 `metadata+logic` only. No additional mode, target, threshold, export or publication permission was inferred.
+
+#### Metadata+logic evidence review
+
+Private run alias `DB1-LOGIC-1` completed as `COMPLETE_WITH_WARNINGS` / `SUCCESS_WITH_WARNINGS`, with `COMPLETE` discovery coverage and all 20 expected stages accounted. Seventeen stages passed and the three user-data stages were correctly `SKIPPED_BY_MODE`; there were no missing, failed, unexpected or duplicate stages. The only recorded warning was the previously accepted `security_predicates` catalogue incompatibility.
+
+The independent integrity check verified all 989 checksum entries with zero missing, mismatched or malformed records. Static logic evidence contained 822 available definitions and 2,545 dependency rows. It truthfully retained 834 unresolved identifiers, seven ambiguous references and 23 caller-dependent references rather than inventing resolution. The 114 cross-database references were documented statically and every `queried_external_system` value was false; no linked-server or external-table object was present. SQL Agent evidence contained three catalogue rows and four static step references, including one opaque and two external references; no job, step, definition, procedure or function was invoked.
+
+The independent masking/privacy audit passed across 987 evidence files: 806 columns were classified, 145 were marked sensitive, no sensitive values were inspected because profiling/sampling was disabled, every publication/privacy control reported true, and the violation list was empty. `COLUMN_PROFILE.csv`, `SAMPLE_INDEX.csv` and `LOW_CARDINALITY_VALUES.csv` contained zero rows. Only `V3_1_2_REMEDIATION_REPORT.md` changed in the tracked tree; the private ignored evidence remained local.
+
+Across the authorized sequence, the successful live operations were the DB1 identity/capability check, metadata run and metadata+logic run. The earlier Python 3.11 dependency failure stopped before connection. DB2, safe-profile, full-readonly, local Git export, regeneration, comparison, publication, permission changes and threshold increases were not attempted.
+
+#### Final acceptance V01-V06
+
+| ID | Evidence | Status |
+|---|---|---|
+| V01 | Current DB1 target, least-privilege identity, scope, window, unchanged limits and private evidence handling were confirmed; only the first exact configured target was selected. | PASS |
+| V02 | DB1 dry-run, identity/capability check and metadata sequence passed; 162 metadata checksums verified and the single RLS limitation was disclosed and accepted. | PASS |
+| V03 | DB1 metadata+logic completed with 20/20 stage coverage, 989 verified checksums, static definitions/dependencies/SQL Agent evidence, zero external queries and zero discovered-code invocation. | PASS |
+| V04 | Safe-profile was explicitly outside the authorization used for this run and was not attempted, as permitted by the Prompt 14 contract. | NOT APPLICABLE |
+| V05 | Local manifest, lifecycle, checksums, feature availability, error evidence, privacy audit and tracked-source preservation were independently reviewed. | PASS |
+| V06 | RLS catalogue incompatibility, unresolved/ambiguous/caller-dependent references, opaque/external static SQL Agent references and the unexercised safe-profile branch are disclosed; DB2/full-readonly were not attempted. | PASS |
+
+Prompt 14 / V01-V06: **PASS WITH ACCEPTED CONTAINED LIMITATIONS**. The authorized DB1 sequence completed without a mandatory-stage failure, unsafe query, external traversal, source mutation or privacy violation. The report update is local and uncommitted because no new Git-write authorization was supplied for Prompt 14.
+
+**STOP. Do not start Prompt 15 until separately authorized.** Overall v3.1.2 freeze status remains **NOT READY TO FREEZE**.
+
+## Prompt 15 separately authorized DB2 read-only validation
+
+- Predecessor: Prompt 14 / V01-V06 passed with accepted contained limitations. Prompt 13 remains valid for current documentation-only head `a4e780dfc24d35a987d51102fc68441d5da73fcd` and production/test candidate `4b4245fe5c93d94d5e8f084f7ade72e1e7ac818b`.
+- Local tracked state at start: only this remediation report has the authorized Prompt 14 working-tree update; no production or test file changed. Pre-existing local `.vscode/` remains untracked.
+- Authorization received: the owner explicitly named DB2 and authorized Prompt 15 to start.
+- Mandatory DB2 conditions still unconfirmed: exact second locally configured target, dedicated least-privilege reader, permitted modes, currently open safe window, unchanged thresholds/timeouts and private evidence handling. Prompt 15 forbids inferring those conditions from DB1.
+
+### Initial safety outcome
+
+No DB1 or DB2 connection, connection test, SQL execution, discovery, runtime-root creation, export, regeneration, comparison, publication, permission change or Git write occurred under Prompt 15. No credential was requested or exposed.
+
+### Initial acceptance V07-V10
+
+| ID | Evidence | Status |
+|---|---|---|
+| V07 | DB2 was explicitly named, but its exact identity, least-privilege reader and complete operational authorization conditions remain unconfirmed. | BLOCKED |
+| V08 | Ordered DB2 dry-run/live sequence cannot begin before V07. | NOT RUN |
+| V09 | No DB2 evidence exists to audit because the authorization gate blocked live activity. | NOT RUN |
+| V10 | DB1 evidence has not been opened for mutation and no DB1 connection or cross-database action occurred under Prompt 15. | PASS |
+
+Prompt 15 / V07-V10: **BLOCKED** at the mandatory DB2 authorization gate. The owner must confirm, without sharing credentials, that the second exact locally configured target is DB2, its configured identity is a dedicated least-privilege reader, the safe window is open, which of `metadata`, `metadata+logic` and optional `safe-profile` are permitted, existing bounded thresholds/timeouts and hard ceilings remain unchanged, and evidence remains private/local with sanitized reporting only (plus whether local Git export is separately authorized).
+
+**STOP. Do not connect to DB2 and do not start Prompt 16.** Overall v3.1.2 freeze status remains **NOT READY TO FREEZE**.
+
+### Prompt 15 authorized continuation - supersedes the initial authorization snapshot above
+
+The owner confirmed the bounded DB2 conditions: second exact configured target, dedicated least-privilege reader, open safe window, `metadata` and `metadata+logic`, unchanged limits/timeouts and private local evidence. `safe-profile`, full-readonly, Git export, publication, DB1 connection and threshold changes remain unauthorized.
+
+Before DB2 activity, aggregate SHA-256 fingerprints were recorded for both Prompt 14 DB1 run containers: 163 metadata files and 990 metadata+logic files. Configuration validation confirmed exactly two targets; only the second exact entry was selected internally as `DB2`.
+
+#### DB2 preflight, connection and metadata
+
+- The DB2-scoped metadata dry-run passed: 37 registered queries, zero unsafe queries, one selected target and `connection_attempted=false`.
+- The DB2 identity/capability check passed. `connection_identity`, `server_capabilities` and `database_capabilities` each returned one row; the live database matched the exact second allowlist entry, server names were sanitized and login names were redacted.
+- Private run alias `DB2-METADATA-1` completed as `COMPLETE_WITH_WARNINGS` / `SUCCESS_WITH_WARNINGS`, with all 20 expected stages accounted. Fourteen stages passed and six logic/data/profile stages were correctly `SKIPPED_BY_MODE`; there were no missing, failed, unexpected or duplicate stages.
+- The independent integrity check verified all 273 checksum entries with zero missing, mismatched or malformed records.
+- Both DB1 aggregate fingerprints remained exactly unchanged after the DB2 connection check and metadata run.
+
+DB2 independently exhibits the same contained catalogue incompatibility observed on DB1. The `security_predicates` query returned SQL Server error 207 for the unavailable `predicate_id` column, and `row_level_security_read_safety` is truthfully `UNSUPPORTED`. It was not a permission or timeout failure. Prompt 15 requires independent operator acceptance of this DB2 coverage limitation before `metadata+logic`; DB1 acceptance is not reused.
+
+#### Current acceptance V07-V10
+
+| ID | Evidence | Status |
+|---|---|---|
+| V07 | DB2 exact identity, least privilege, bounded scope/window/limits and private evidence handling were confirmed; the connection identity matched the second allowlist entry. | PASS |
+| V08 | DB2 dry-run and metadata completed with 20/20 coverage and 273 verified checksums, but the DB2-specific RLS warning requires acceptance before metadata+logic. | BLOCKED |
+| V09 | Metadata integrity was audited; final DB2 evidence/privacy audit remains open until the ordered sequence ends. | NOT RUN |
+| V10 | Both DB1 run-container fingerprints remain unchanged; no DB1 connection, evidence reuse or cross-database query occurred. | PASS |
+
+Prompt 15 / V07-V10 remains **BLOCKED** pending explicit acceptance of DB2's contained `security_predicates` / RLS catalogue limitation. If accepted, continue with DB2 `metadata+logic` only.
+
+**STOP. Do not run DB2 metadata+logic and do not start Prompt 16 until the warning is accepted.** Overall v3.1.2 freeze status remains **NOT READY TO FREEZE**.
+
+### Prompt 15 final continuation - supersedes the warning-acceptance stop above
+
+The operator explicitly accepted DB2's contained `security_predicates` / RLS catalogue limitation and authorized DB2 `metadata+logic` only. No additional mode, target, export or publication permission was inferred.
+
+#### DB2 metadata+logic evidence review
+
+Private run alias `DB2-LOGIC-1` completed as `COMPLETE_WITH_WARNINGS` / `SUCCESS_WITH_WARNINGS`, with `COMPLETE` discovery coverage and all 20 expected stages accounted. Seventeen stages passed and the three user-data stages were correctly `SKIPPED_BY_MODE`; there were no missing, failed, unexpected or duplicate stages. The only recorded warning was the accepted `security_predicates` catalogue incompatibility.
+
+The independent integrity check verified all 1,105 checksum entries with zero missing, mismatched or malformed records. Static logic evidence contained 827 available definitions and 2,495 dependency rows. It truthfully retained 260 unresolved identifiers, 12 ambiguous references and 24 caller-dependent references. The 114 cross-database references were documented statically and every `queried_external_system` value was false; no linked-server or external-table object was present. SQL Agent evidence contained three catalogue rows and four static step references, including one opaque and two external references; no job, step, definition, procedure or function was invoked.
+
+The independent masking/privacy audit passed across 1,103 evidence files: 2,089 columns were classified, 275 were marked sensitive, no sensitive values were inspected because profiling/sampling was disabled, every publication/privacy control reported true, and the violation list was empty. `COLUMN_PROFILE.csv`, `SAMPLE_INDEX.csv` and `LOW_CARDINALITY_VALUES.csv` contained zero rows.
+
+Summary-level review recorded real DB1/DB2 visibility/schema differences without normalizing them into false equivalence: DB1/DB2 static definition counts were 822/827, dependency counts 2,545/2,495, unresolved references 834/260, ambiguous references 7/12, caller-dependent references 23/24, and classified-column counts 806/2,089. Both documented 114 three-part references with zero external queries and the same contained RLS catalogue limitation. No actual run comparison, cross-database SQL join or Prompt 16 smoke was performed.
+
+After all DB2 activity, the aggregate hashes and file counts for both DB1 run containers remained exactly unchanged. Only `V3_1_2_REMEDIATION_REPORT.md` changed in the tracked tree; all private runtime evidence remains ignored and local.
+
+Across the authorized sequence, the successful live operations were the DB2 identity/capability check, metadata run and metadata+logic run. DB1, safe-profile, full-readonly, local Git export, regeneration, comparison, publication, permission changes and threshold increases were not attempted.
+
+#### Final acceptance V07-V10
+
+| ID | Evidence | Status |
+|---|---|---|
+| V07 | Independent bounded DB2 authorization was confirmed; the live identity matched the exact second allowlist entry and the first target was never selected. | PASS |
+| V08 | DB2 dry-run, metadata and metadata+logic completed in order with 20/20 coverage; 273 and 1,105 checksums verified, and the single RLS limitation was disclosed and accepted. Safe-profile was outside the authorization and not attempted. | PASS |
+| V09 | DB2 manifest, lifecycle, checksums, availability, errors, static dependency/external evidence and privacy audit passed with zero external query, invocation or sensitive-value scan. | PASS |
+| V10 | Both DB1 evidence fingerprints remained unchanged; no DB1 connection, stale metadata reuse, cross-database SQL join or shared run path occurred. | PASS |
+
+Prompt 15 / V07-V10: **PASS WITH ACCEPTED CONTAINED LIMITATIONS**. The authorized DB2 sequence completed without a mandatory-stage failure, unsafe query, external connection, DB1 mutation, sensitive leak or runtime-evidence commit. The report update is local and uncommitted because no new Git-write authorization was supplied for Prompt 15.
+
+**STOP. Do not start Prompt 16 until separately authorized.** Overall v3.1.2 freeze status remains **NOT READY TO FREEZE**.
+
+## Prompt 03 corrective re-entry - SQL Server RLS catalogue contract
+
+Date: 2026-12-15. This corrective re-entry supersedes the earlier treatment of
+the DB1/DB2 `security_predicates` warning as a contained target-catalogue
+limitation. Independent source review, Microsoft catalogue documentation and a
+guarded metadata-only inspection showed that both approved targets expose
+`sys.security_predicates.security_predicate_id`. The candidate incorrectly
+selected `sp.predicate_id`, causing SQL Server error 207 and making required RLS
+safety evidence unavailable. `is_enabled` was already obtained correctly from
+the joined `sys.security_policies` view.
+
+### Red-to-green regression
+
+- Added
+  `MetadataCompletenessTests.test_security_predicates_uses_documented_catalogue_columns`
+  in `tests/test_metadata_completeness.py`.
+- Pre-fix result: **FAIL**, one failed test. The assertion proved that the
+  registered query did not contain
+  `sp.security_predicate_id AS predicate_id` and still contained
+  `sp.predicate_id`.
+- Smallest compatible production fix in `queries.py`:
+  - select `sp.security_predicate_id AS predicate_id`;
+  - order by `sp.security_predicate_id`;
+  - retain the existing output field `predicate_id`, comparison identity,
+    policy join and `pol.is_enabled` contract.
+- Focused post-fix result: **PASS**, one passed test.
+- Affected offline gate: **PASS**, `102 passed, 221 subtests passed`, covering
+  metadata completeness, recursive read safety, sampling, full-run
+  orchestration, native extrema, comparison and inventory.
+- Clean no-configuration dry-run: **PASS**, 37 registered queries, zero unsafe
+  queries, `connection_attempted=false`, metadata mode and no configured server.
+
+### Safety and scope
+
+The fix changes only a catalog metadata column reference and preserves a single
+guarded `SELECT`. It does not query user data, weaken fail-closed read safety,
+change thresholds, execute a policy/function/program/job, traverse an external
+system or change the database. No live database connection occurred during this
+implementation step. The live metadata-only catalogue inspection used to
+diagnose the defect occurred during the separately authorized planning audit
+and returned system-view column names only.
+
+| Acceptance | Corrective evidence | Status |
+|---|---|---|
+| S07 | RLS catalogue SQL now uses the documented predicate identifier and policy enablement source; enabled/opaque/incomplete RLS denial regressions remain green. | PASS (offline) |
+| S08 | Existing integration regression still proves RLS denial precedes profile, count, sample and relationship driver calls. | PASS |
+| S10 | Metadata policy remains no-user-data-scan and all 37 registered SQL specs pass the read-only validator. | PASS |
+
+Prompt 03 corrective gate: **PASS FOR THE FOCUSED OFFLINE FIX**. This source
+change invalidates the earlier Prompt 12 complete-suite conclusion, Prompt 13
+exact-SHA CI and Prompt 14/15 live evidence for final-candidate purposes. Those
+gates must be repeated in order before Prompt 16 may start. No commit or push
+was performed.
+
+## Prompt 03 corrective re-entry - Step 5 catalogue-contract regressions
+
+Date: 2026-12-15. Step 5 expanded the permanent synthetic/offline regression
+contract around the corrected RLS catalogue query. No production source change
+was required in this step.
+
+### Added contract coverage
+
+- `tests/test_read_safety.py` now proves that enabled policy representations
+  (`True`, numeric/string `1`, and the accepted textual true forms) deny the
+  affected read, while explicit disabled representations allow the otherwise
+  safe local table. A predicate row with missing enablement evidence is denied
+  conservatively rather than treated as disabled.
+- The run adapter now has an explicit regression proving that an error recorded
+  for `security_predicates` makes the required safety catalogue incomplete and
+  denies the data read with
+  `INCOMPLETE_SAFETY_CATALOGUE_SECURITY_PREDICATES`.
+- `tests/test_metadata_completeness.py` now exercises a successful
+  `security_predicates` result through the metadata runner, proves a `PRESENT`
+  feature-support state, and verifies persistence of the stable exported
+  `predicate_id` field and `is_enabled` value.
+- `tests/test_comparison.py` now proves that two RLS rows retain the comparison
+  identity `(target_object_id, policy_object_id, predicate_id)` and that a
+  disabled-to-enabled transition is reported as one `CHANGED` row, not a false
+  remove/add pair.
+
+### Offline evidence
+
+- Focused read-safety, metadata-completeness and comparison gate: **PASS**,
+  `44 passed, 103 subtests passed`.
+- Broader affected gate covering metadata completeness, recursive read safety,
+  sampling, full-run orchestration, native extrema, comparison and inventory:
+  **PASS**, `105 passed, 235 subtests passed`.
+- The tests used synthetic catalogue rows and temporary local artifacts only.
+  No SQL connection, network request, user-data read, external traversal or
+  database mutation occurred.
+
+| Acceptance | Step 5 evidence | Status |
+|---|---|---|
+| S07 | Enabled, disabled, unknown and unavailable RLS catalogue states have explicit conservative regressions. | PASS (offline) |
+| S08 | Existing all-driver denial regression remains green, and a catalogue error is now explicitly denied by the run adapter. | PASS |
+| S09 | The stable exported predicate identity and enablement transition are preserved and compared truthfully. | PASS |
+| S10 | Metadata support records a successful RLS catalogue as `PRESENT`; no metadata-only user-data scan was added. | PASS |
+
+Step 5 corrective gate: **PASS**. The new tests strengthen the candidate but do
+not replace the later complete-suite, exact-SHA Windows CI, DB1 or DB2 reruns.
+No commit or push was performed.
+
+## Prompt 12 corrective re-entry - Step 6 complete offline/security gate
+
+Date: 2026-12-15. This section supersedes the earlier Prompt 12 result for the
+post-RLS-correction candidate. The gate used the current explicitly documented
+uncommitted snapshot; no live configuration or production `.env` was loaded.
+
+### Candidate and inventory
+
+- Branch and HEAD: `v3.1.1-hardening` at
+  `a4e780dfc24d35a987d51102fc68441d5da73fcd`, tracking
+  `origin/v3.1.1-hardening`.
+- Accepted tree-equivalent remediation baseline:
+  `3afe99bd8cc00b21b0b625c3ee735ba77f37f31c`.
+- Inventory: 247 tracked files and 249 tracked-plus-nonignored files. The
+  intended remediation candidate contains 248 files: the tracked tree plus
+  `Prompts/V3_1_2_PROMPT_PACK_ERRATA.md`. The unrelated untracked
+  `.vscode/settings.json` contains only an editor environment-file preference
+  and is excluded from the candidate.
+- Baseline-to-working-tree Git diff contains 91 tracked paths; adding the
+  intended errata gives 92 candidate paths. Current Step 4-6 local changes are
+  the RLS query correction, three test modules, prompt governance/reporting and
+  the errata. No staging or commit exists for this corrective candidate.
+- Local gate platform: Windows 10 build 19045, CPython 3.13.14. Source,
+  installed distribution and `pyproject.toml` versions all resolve to `0.3.2`.
+
+### Executed offline evidence
+
+| Check | Result |
+|---|---|
+| Exact CI pytest scope: `python -m pytest -q -p no:cacheprovider -m "not live" tests` | **PASS**: `274 passed, 2 skipped, 357 subtests passed` in 22.97 seconds. |
+| Documented `python main.py self-test` | **PASS**: the same `274/2/357` result in 18.43 seconds; `connection_attempted=false`, `output_or_export_created=false`. |
+| Compile/import/application factory | **PASS**: `main.py` and `src` compiled; package, regeneration and Web imports passed; Flask construction exposed 22 routes and created no runtime root. |
+| Help surfaces | **PASS**: canonical launcher and package CLI help completed successfully. |
+| Unconfigured dry-run | **PASS**: 37 registered statements were `SAFE`, server/database were unconfigured and `connection_attempted=false`. |
+| Fail-fast connection/root harness | **PASS** after two explained harness corrections: zero socket attempts, zero database attempts and no output/export root. |
+| Dependency/version checks | **PASS**: `pip check` reported no broken requirements; all three version sources are `0.3.2`. |
+| Prompt integrity | **PASS**: 25 pack files, 24/24 checksum entries, zero malformed/missing/mismatched entries; manifest parsed. |
+| Candidate privacy/forbidden-file scan | **PASS**: no assigned secret-value pattern in the seven intended changed/untracked candidate files; no tracked SQL Server data/backup file or runtime root. The broad filename match was only the documented `.env.example` template. |
+| Diff hygiene | **PASS**: `git diff --check` reported only informational LF-to-CRLF notices. |
+
+The first fail-fast harness attempt targeted a nonexistent module-level
+`connection.pyodbc`; `pyodbc` is intentionally imported inside `connect()`.
+The second targeted a nonexistent module-level `cli.connect`; the CLI also
+loads connection helpers only in connection commands. Both attempts stopped
+before application execution and therefore provide no product failure
+evidence. The corrected harness blocked `pyodbc` import plus socket calls and
+passed app construction and dry-run with no attempt recorded.
+
+The two test skips are the existing Windows privilege-dependent symlink
+creation cases in `test_file_browser.py`. Junction/reparse containment coverage
+remains active and passed; no new skip or xfail was introduced.
+
+### Security execution boundaries
+
+| Boundary | Re-audit result |
+|---|---|
+| Registered and dynamic SQL | Every enumerated driver execution remains behind `validate_read_only_sql` and `ReadOnlyCursor`; the dry-run accepted only the 37 registered guarded statements. |
+| User-data reads | Recursive local-only eligibility, RLS/external/computed safeguards, mode ceilings and pre-driver denial regressions all passed. Metadata modes retain zero user-data scans. |
+| Connections and lifecycle | Database allowlisting, `ApplicationIntent=ReadOnly`, autocommit-off, timeout, rollback/close and primary-exception preservation regressions passed. No Step 6 connection was attempted. |
+| Web and filesystem | Loopback host, same-origin/CSRF, action/database allowlists, single-job control, renderer/path containment and junction/reparse tests passed. Import/help/app/dry-run remained lazy. |
+| Publication and comparison | Staged derivative verification, source preservation, masking, availability, regeneration and comparison regressions passed using temporary synthetic evidence only. |
+| Arbitrary execution | Static scan found no `shell=True`, Python `eval`/`exec`, `os.system`, arbitrary SQL endpoint or stored-program/job invocation. The developer self-test remains fixed-argv with `shell=False`. |
+
+### Corrective acceptance T06-T12 and G01-G06
+
+| ID | Evidence | Status |
+|---|---|---|
+| T06 | Complete offline suite passed at `274 passed, 2 skipped, 357 subtests passed`. | PASS |
+| T07 | Explicit fixed-argv self-test passed, excluded `live`, attempted no DB connection and created no runtime root. | PASS |
+| T08 | Compile, imports, 22-route app construction and both help surfaces passed lazily. | PASS |
+| T09 | Unconfigured dry-run validated all 37 registered statements as safe. | PASS |
+| T10 | Existing two Windows symlink privilege skips are disclosed; junction/reparse and remaining containment tests passed. | PASS |
+| T11 | SQL execution guards and static arbitrary-execution/runtime-pytest boundaries remain intact. | PASS |
+| T12 | Corrected fail-fast harness recorded zero socket/DB attempts and no temporary runtime roots; no production `.env` was loaded. | PASS |
+| G01 | All enumerated SQL execution families remain guarded; no mutation, discovered-code execution or external traversal path was found. | PASS |
+| G02 | Web host/origin/CSRF/action/database/job protections passed the complete suite. | PASS |
+| G03 | Output, export, browser, regeneration and comparison containment/lifecycle regressions passed. | PASS |
+| G04 | Intended corrective files passed the secret-pattern/privacy review; publication regressions passed. | PASS |
+| G05 | No tracked runtime root, live `.env`, credential, SQL Server data/backup file or new runtime evidence was found; pack checksums remain valid. | PASS |
+| G06 | Version identity is `0.3.2`; README/operator docs retain the truthful **NOT READY TO FREEZE** status and prompt governance points to the active pack plus errata. | PASS |
+
+Step 6 / Prompt 12 corrective gate: **PASS**. No unresolved P0/P1/P2 defect was
+found in the corrective diff or protected regression scope. This is local
+offline evidence only: the earlier exact-SHA CI and DB1/DB2 evidence remain
+invalidated for the corrected candidate and must be repeated in order. No live
+database, Git staging, commit, push, CI trigger, merge, tag, release or
+deployment occurred.

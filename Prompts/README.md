@@ -23,6 +23,12 @@ The v3.1.2 remediation pack is the current authority for findings A-01 through A
 It remains active until its sequential gates and final freeze decision are complete;
 earlier prompt generations remain historical and cannot override its protected scope.
 
+Two numbering cross-reference mistakes in the checksum-protected
+`00_START_HERE.md` are clarified by
+`V3_1_2_PROMPT_PACK_ERRATA.md`. The original pack remains immutable: Prompt 13
+is CI, Prompts 14 and 15 are the separate DB1/DB2 live gates, Prompt 16 is the
+offline smoke gate, and Prompt 17 is the final freeze gate.
+
 The v3.1.1 hardening pack completed its original sequence and the authorized
 Prompt 07, 09, 10, and 15 corrective cycle on 2026-09-07. The repaired
 candidate passed its local gates and Windows/Python 3.11 CI. The pack is

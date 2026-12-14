@@ -66,6 +66,55 @@ class ComparisonTests(unittest.TestCase):
         statuses = {row["identity"]["name"]: row["status"] for row in rows}
         self.assertEqual(statuses, {"changed": "CHANGED", "only_b": "ADDED", "same": "UNCHANGED"})
 
+    def test_rls_predicate_comparison_preserves_identity_and_enablement_change(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            first = write_run(base, "1", "School", "metadata")
+            second = write_run(base, "2", "School", "metadata")
+            common = {
+                "target_object_id": "3", "target_schema": "dbo",
+                "target_object": "Student", "policy_object_id": "8",
+                "predicate_id": "2", "predicate_type": "FILTER",
+                "operation_desc": "ALL",
+            }
+            relative = "04_Tables/SECURITY_PREDICATES.csv"
+            write_csv(first, relative, [{**common, "is_enabled": "0"}])
+            write_csv(second, relative, [{**common, "is_enabled": "1"}])
+            availability = {
+                "state": "AVAILABLE_COMPLETE",
+                "reason": "metadata stage passed",
+                "provenance": "test",
+                "artifact_present": True,
+                "absence_supported": True,
+                "observed_supported": True,
+                "visibility_scope": "scope:test",
+            }
+            for root in (first, second):
+                (root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").write_text(
+                    json.dumps({
+                        "schema_version": "comparison-evidence-availability-v1",
+                        "categories": {
+                            "row_level_security_read_safety": availability,
+                        },
+                    }),
+                    encoding="utf-8",
+                )
+
+            category = compare_run_paths([
+                load_run(first), load_run(second),
+            ])["categories"]["row_level_security_read_safety"]
+
+            self.assertEqual(category["status"], "AVAILABLE")
+            self.assertEqual(category["count"], 1)
+            row = category["rows"][0]
+            self.assertEqual(row["status"], "CHANGED")
+            self.assertEqual(row["identity"], {
+                "target_object_id": "3", "policy_object_id": "8",
+                "predicate_id": "2",
+            })
+            self.assertEqual(row["runs"]["A"]["is_enabled"], "0")
+            self.assertEqual(row["runs"]["B"]["is_enabled"], "1")
+
     def test_two_run_comparison_reports_removed(self) -> None:
         rows = compare_rows(
             {"A": [{"schema": "dbo", "name": "removed", "type": "int"}], "B": []},

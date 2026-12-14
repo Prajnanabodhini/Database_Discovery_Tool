@@ -5,7 +5,10 @@ from unittest.mock import MagicMock
 
 from mssql_database_documenter.config import Settings
 from mssql_database_documenter.fullrun import SequentialRun
-from mssql_database_documenter.profiling.read_safety import evaluate_data_read_safety
+from mssql_database_documenter.profiling.read_safety import (
+    evaluate_data_read_safety,
+    evaluate_run_data_read_safety,
+)
 from mssql_database_documenter.profiling.sampler import build_sample_plan
 
 
@@ -156,6 +159,62 @@ class RecursiveReadSafetyTests(unittest.TestCase):
         self.assertIn("UNSAFE_CLR_FUNCTION", clr.reasons)
         incomplete = self.decide(catalog_completeness={**COMPLETE, "external_tables": False})
         self.assertIn("INCOMPLETE_SAFETY_CATALOGUE_EXTERNAL_TABLES", incomplete.reasons)
+
+    def test_rls_policy_enablement_states_are_conservative(self):
+        table_args = dict(
+            schema_name="dbo", object_name="Student", object_id=3,
+            object_type="USER_TABLE", views=(), dependencies=(),
+        )
+        for enabled in (True, 1, "1", "true", "yes", "on", None):
+            with self.subTest(enabled=enabled):
+                predicate = {"target_object_id": "3"}
+                if enabled is not None:
+                    predicate["is_enabled"] = enabled
+                decision = self.decide(
+                    **table_args, security_predicates=(predicate,),
+                )
+                self.assertFalse(decision.allowed)
+                self.assertIn("ROW_LEVEL_SECURITY_PREDICATE", decision.reasons)
+
+        for disabled in (False, 0, "0", "false", "no", "off", ""):
+            with self.subTest(disabled=disabled):
+                decision = self.decide(
+                    **table_args,
+                    security_predicates=({
+                        "target_object_id": "3", "is_enabled": disabled,
+                    },),
+                )
+                self.assertTrue(decision.allowed)
+                self.assertEqual(
+                    decision.status, "ELIGIBLE_LOCAL_ONLY_DATA_READ",
+                )
+
+    def test_security_predicate_catalogue_error_denies_run_read(self):
+        run = MagicMock()
+        run.database = "School"
+        run.data = {
+            "tables": [{
+                "schema_name": "dbo", "object_name": "Student", "object_id": 3,
+            }],
+            "views": [], "functions": [], "synonyms": [],
+            "dependencies": [], "static_references": [], "external_tables": [],
+            "security_predicates": [],
+        }
+        run.errors = [{
+            "query_name": "security_predicates",
+            "sanitized_message": "catalogue unavailable",
+        }]
+
+        decision = evaluate_run_data_read_safety(
+            run, schema_name="dbo", object_name="Student",
+            object_type="USER_TABLE",
+        )
+
+        self.assertFalse(decision.allowed)
+        self.assertIn(
+            "INCOMPLETE_SAFETY_CATALOGUE_SECURITY_PREDICATES",
+            decision.reasons,
+        )
 
     def test_safe_projection_never_uses_select_star(self):
         decision = self.decide(**{
