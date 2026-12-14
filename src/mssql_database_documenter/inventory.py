@@ -17,6 +17,7 @@ from .config import Settings
 from .metadata.support import FEATURE_SUPPORT_HEADERS, feature_support_markdown, is_unsupported_metadata_error, support_record
 from .mode_policy import resolve_mode_policy
 from .connection import connect
+from .lifecycle import evaluate_lifecycle, inventory_stage_plan
 from .path_safety import (
     UnsafeDestinationError,
     ensure_contained_directory,
@@ -173,9 +174,28 @@ def _write_manifest_and_checksums(
     summary_path = run_directory / "00_Run_Metadata" / "run_summary.json"
     resolved_status = status or ("COMPLETED_WITH_WARNINGS" if errors else "COMPLETED")
     resolved_completed = list(completed_stages) if completed_stages is not None else ["connection", "metadata"]
-    is_failed = resolved_status in {"FAILED", "PARTIAL"}
-    error_count = len(errors) if is_failed else 0
-    warning_count = 0 if resolved_status == "FAILED" else len(errors)
+    phase = (
+        resolved_status if resolved_status in {"INITIALIZING", "RUNNING", "CANCELLED"}
+        else "SUCCESS" if resolved_status in {"COMPLETED", "COMPLETED_WITH_WARNINGS"}
+        else "FAILED"
+    )
+    lifecycle = evaluate_lifecycle(
+        run_kind="direct-inventory",
+        intended_operation="metadata-inventory",
+        resolved_mode="metadata",
+        expected_stage_plan=inventory_stage_plan(),
+        stages=list(stage_status or []),
+        phase=phase,
+        warning_count=len(errors) if phase == "SUCCESS" else max(0, len(errors) - 1),
+        stop_reason=(
+            "INVENTORY_EXPECTED_STAGE_PLAN_ACCOUNTED" if phase == "SUCCESS"
+            else "INVENTORY_STAGE_OR_CONNECTION_FAILURE" if phase == "FAILED"
+            else ""
+        ),
+    )
+    resolved_status = str(lifecycle["legacy_status"])
+    error_count = len(lifecycle["failed_stage_ids"])
+    warning_count = int(lifecycle["warning_count"])
     summary_path.write_text(json.dumps({
         "run_id": run_id, "database": database, "server_alias": settings.sanitized()["server"],
         "timestamp_utc": datetime.now(timezone.utc).isoformat(), "mode": "metadata",
@@ -185,11 +205,24 @@ def _write_manifest_and_checksums(
         "mask_sensitive_data": settings.profile_mask_sensitive_data,
         "profile_settings": {"sample_rows": policy.sample_row_limit, "include_sample_data": policy.samples, "sample_tables": policy.sample_tables, "sample_views": policy.sample_views, "sample_large_tables": policy.sample_large_tables, "mask_sensitive_data": settings.profile_mask_sensitive_data, "exact_row_counts": policy.exact_counts, "exact_row_count_threshold": policy.exact_count_ceiling, "large_table_threshold": policy.profile_row_threshold},
         "resolved_mode_policy": policy.as_dict(),
-        "completed_stage_count": len(resolved_completed),
-        "completion_coverage": f"{len(resolved_completed)}/2",
+        "lifecycle": lifecycle,
+        "run_kind": lifecycle["run_kind"],
+        "intended_operation": lifecycle["intended_operation"],
+        "terminal_state": lifecycle["terminal_state"],
+        "operation_status": lifecycle["operation_status"],
+        "discovery_completeness": lifecycle["discovery_completeness"],
+        "stop_reason": lifecycle["stop_reason"],
+        "completed_stage_count": lifecycle["completed_stage_count"],
+        "accounted_stage_count": lifecycle["accounted_stage_count"],
+        "expected_stage_count": lifecycle["expected_stage_count"],
+        "completion_coverage": lifecycle["completion_coverage"],
         "error_count": error_count, "warning_count": warning_count,
         "warning_error_count": error_count + warning_count,
     }, indent=2, default=str) + "\n", encoding="utf-8")
+    lifecycle_path = run_directory / "00_Run_Metadata" / "RUN_LIFECYCLE.json"
+    lifecycle_path.write_text(
+        json.dumps(lifecycle, indent=2, default=str) + "\n", encoding="utf-8"
+    )
     existing = sorted(
         path.relative_to(run_directory).as_posix()
         for path in run_directory.rglob("*")
@@ -210,11 +243,20 @@ def _write_manifest_and_checksums(
         "resolved_mode_policy": policy.as_dict(),
         "database": database,
         "status": resolved_status,
+        "lifecycle": lifecycle,
+        "run_kind": lifecycle["run_kind"],
+        "intended_operation": lifecycle["intended_operation"],
+        "terminal_state": lifecycle["terminal_state"],
+        "operation_status": lifecycle["operation_status"],
+        "discovery_completeness": lifecycle["discovery_completeness"],
+        "stop_reason": lifecycle["stop_reason"],
+        "expected_stage_plan": lifecycle["expected_stage_plan"],
+        "expected_stage_count": lifecycle["expected_stage_count"],
         "completed_stages": resolved_completed,
         "stages": list(stage_status or []),
         "errors": error_count,
-        "warnings": [] if resolved_status == "FAILED" else [str(item["sanitized_message"]) for item in errors],
-        "failure_errors": [str(item["sanitized_message"]) for item in errors] if is_failed else [],
+        "warnings": [str(item["sanitized_message"]) for item in errors] if phase == "SUCCESS" else [],
+        "failure_errors": [str(item["sanitized_message"]) for item in errors] if phase == "FAILED" else [],
         "files": files,
     }
     manifest_path.write_text(json.dumps(manifest, indent=2, default=str) + "\n", encoding="utf-8")
@@ -262,6 +304,8 @@ def _write_inventory_control_evidence(
 
 
 def run_inventory(settings: Settings, database: str) -> InventoryResult:
+    database = settings.require_configured_database(database)
+    settings = settings.with_database_override(database)
     settings.validate_for_connection()
     run_id, run_directory = _new_run_directory(settings.output_root, database)
     row_counts: dict[str, int] = {}

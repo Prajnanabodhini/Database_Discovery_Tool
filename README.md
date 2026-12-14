@@ -4,24 +4,16 @@ A generic, strictly read-only SQL Server discovery and documentation engine with
 
 The v3 interface preserves the v2 discovery engine and evidence contract. It adds presentation and orchestration; it does not add arbitrary SQL, shell execution, stored-program execution, or database mutation.
 
-## Current v3.1.1 freeze status
+## Current v3.1.2 remediation status
 
-**MSSQL DOCUMENTATION TOOL v3.1.1 — READY TO FREEZE.** The repaired candidate
-passes 192 offline tests, 2 platform-privilege skips, and 251 subtests,
-including direct inventory and full-run database-parent junction regressions.
-Windows/Python 3.11 GitHub Actions run `34141997707` is green for candidate
-implementation commit
-`1dc8825c2445342e44ee59ca609770284ffd8d3b`.
+The v3.1.1 readiness declaration and its test, CI, and live-database evidence are
+historical. A later audit identified eight findings addressed by the active v3.1.2
+remediation candidate, package version `0.3.2`.
 
-Fresh ordered metadata, metadata+logic, and safe-profile runs passed for both
-configured databases on 2026-09-07 using package version `0.3.1`. Both
-independent evidence audits, privacy-safe Git exports, offline report
-regeneration, and real two/three-run comparison exports passed. Each
-safe-profile run truthfully retains one contained warning for an inaccessible
-view. No unresolved P0, P1, or P2 finding remains.
-
-This readiness declaration covers the reviewed source and evidence. It does not
-create a Git commit, tag, release, deployment, or production maintenance window.
+The v3.1.2 candidate is **NOT READY TO FREEZE** until its remaining Windows CI,
+separately authorized live-database, smoke, and final fine-comb gates pass. Local
+offline results are recorded in `V3_1_2_REMEDIATION_REPORT.md`; they are not a claim
+about CI, a release, deployment, database change, or production maintenance window.
 
 ## Install
 
@@ -80,7 +72,13 @@ separate offline command. It does not connect to MSSQL or modify the selected ru
 .\.venv\Scripts\python.exe main.py regenerate-reports --run "output:School/run_20260907_120000"
 ```
 
-Use `--database "Configured Name"` after the mode to select one database from the configured allowlist. `run_metadata.bat` is the metadata-mode shortcut.
+Use `--database "Configured Name"` after the mode to select one database from the configured allowlist. Selection uses the exact configured identity; case-changing an otherwise similar name is rejected rather than guessed. With no selector, configured databases are processed sequentially. The tool never enumerates server databases to resolve a target. An empty, malformed, duplicate, ambiguous, or unconfigured explicit target is rejected before a job, output directory, or connection is created. `run_metadata.bat` is the metadata-mode shortcut.
+
+The allowlist is an authorization boundary, not permission to execute a live operation.
+Operators must still explicitly start Test Connection or a discovery action. To add or
+remove an allowed database, edit either `MSSQL_DATABASE` or `MSSQL_DATABASES` in the
+local configuration outside the tool, then restart it; never set both. The application
+does not modify `.env`, discover databases remotely, or expand the configured set.
 
 The modes are cumulative but materially distinct:
 
@@ -95,6 +93,23 @@ The modes are cumulative but materially distinct:
 
 Every run persists its effective `resolved_mode_policy` in run configuration, summary,
 and manifest evidence, so the label can be checked against the work actually allowed.
+
+Profile extrema use the column's native SQL type before serialization. Exact integers,
+decimal/numeric and money values are retained as exact text; dates and times use stable
+ISO-8601 text, including offsets returned for `datetimeoffset`; `bit` is losslessly
+widened to `tinyint`. Character extrema are ordered natively under the column's SQL
+Server collation, then serialized to at most 4000 UTF-16 code units. Source length and
+an explicit truncation flag prevent that safety bound from being silent. Unsupported binary/LOB/XML/spatial/CLR or other
+specialized types retain explicit extrema status and reason rather than fabricated
+values. Average and standard-deviation metrics remain floating-point analytical
+metrics and are separate from exact extrema.
+
+`COLUMN_PROFILE.csv` records `extrema_status`, semantics version, base type,
+serialization and reason independently of overall profile status. Low-cardinality
+queries group native values, bound post-group serialization with length/truncation
+evidence, and include a configured `TOP` bound. Comparisons mark
+pre-`native-sql-v1` extrema as not comparable instead of comparing historical lexical
+values with corrected native extrema.
 
 Metadata runs catalogue database files and filegroups (without physical paths),
 partition functions/schemes/compression, user-defined types, statistics, full-text
@@ -145,10 +160,12 @@ rejects unsafe evidence.
   reads canonical artifacts only, makes no MSSQL connection, verifies source hashes
   before and after, and never overwrites the source or an earlier regeneration.
 - Comparison results stay in memory unless **Compare and export** is selected.
-- A Git export is created only through the explicit Git-export action and is rescanned for configured sensitive values before copying.
+- A Git export is created only through the explicit Git-export action. It is built in isolated staging from positively contracted structural CSV fields, policy-transformed profile/sample evidence, and regenerated publication summaries; unsupported local derivatives are omitted with recorded reasons.
 - Local output is canonical working evidence and can retain policy-approved profile extrema or distribution labels. It is not automatically safe to publish.
 - Git export applies the separate `GIT_EXPORT_PROFILE_VALUE_POLICY`. The secure default, `mask_unknown_text`, pseudonymizes unknown textual profile values and redacts binary values in the staged copy; `aggregate_only` withholds extrema and distribution labels while retaining counts and aggregate metrics. A `raw` profile-value policy is not supported.
-- Git-export masking is a conservative publication boundary, not proof that every local value has been semantically de-identified. Review `99_Git_Handoff/GIT_EXPORT_POLICY.json`, the independent audit result, and checksums before committing an export.
+- `GIT_EXPORT_SAMPLE_POLICY=exclude` omits sample payloads. `masked_only` transforms every nonempty cell under a publication-only contract: credentials and binary cells are redacted, all other cells receive an ephemeral export-scoped `[PUBMASK:…]` pseudonym, and blank/null cells remain blank. Local `Non-sensitive`, `Unknown`, missing, invalid, or already-masked classifications never authorize a raw published cell. The ephemeral secret is not persisted, and tokens do not promise anonymity or stable linkage across exports.
+- Local Markdown/HTML/object documentation, SQL definitions, free-text metadata, errors, comparison output, and offline regenerated reports are not automatically Git safe and are not copied merely because of their extension. Unknown or legacy representations are omitted or rejected fail-closed.
+- Git-export masking is a conservative publication boundary, not proof of absolute de-identification. Schema/object names, aggregates, and deterministic pseudonyms can still disclose information. Review the policy, omissions, verifier result, and checksums, and require human approval before public sharing.
 - Existing historical `output/` and `git_export/` evidence is never treated as source scaffold or silently replaced.
 
 ## Dashboard capabilities
@@ -169,6 +186,21 @@ reverted, and remove/re-add histories remain visible under every applicable filt
 Global totals cover every category row; category totals cover that category or its
 current filtered rows. Primary-status totals add up to row counts, while interval/event
 occurrences may exceed row counts because one object can have several events.
+
+New runs persist `00_Run_Metadata/EVIDENCE_AVAILABILITY.json`, a versioned category
+contract that records state, reason, provenance, artifact presence, and whether empty
+evidence can support absence. New contracts also carry a one-way visibility-scope
+fingerprint so changed reader identities cannot silently look like object removal; the
+raw login is not stored. Legacy runs are inferred conservatively: a header-only
+placeholder or missing file without completed-stage proof is `UNKNOWN_LEGACY`, not a
+queried empty result. `ADDED` and `REMOVED` require complete evidence on the absent
+side; skipped modes, inaccessible/failed/partial categories, cancelled runs, and
+uncertain legacy evidence produce `NOT_COMPARABLE`. Availability accompanies browser,
+JSON, CSV, and static HTML results.
+
+Comparison JSON schema v5 adds `availability_evidence` and per-row/pair evidence.
+The earlier category `availability` boolean map remains for compatibility and means
+artifact presence only; it must not be used to infer absence or comparability.
 
 JSON and CSV are the canonical machine-readable comparison outputs. Exported HTML is a
 fully server-rendered human-readable report containing run metadata, warnings, scoped
@@ -215,3 +247,14 @@ GitHub runs the same offline regression scope on Windows with Python 3.11. The C
 installs the test dependencies, compiles and imports the application, excludes tests
 marked `live`, and fails if repository-level `output/` or `git_export/` evidence is
 created. It receives no MSSQL credentials or production secrets.
+### Operation success versus discovery completeness
+
+New runs use the additive `run-lifecycle-v1` evidence contract. A staged command such as `profile`, `relationships`, or `lineage` can successfully complete exactly what was requested while remaining an intentionally partial discovery. CLI JSON therefore reports `operation_status` and `discovery_completeness` separately.
+
+Full discovery is complete only when every unique stage in the resolved 20-stage mode plan is accounted. A policy-consistent mode skip counts; a missing, duplicate, failed, unexpected, or invalidly skipped stage does not. Metadata inventory has its own complete two-stage contract and is not misclassified as a failed full run.
+
+Historical runs without lifecycle-v1 evidence display as `UNKNOWN_LEGACY` even if an older summary says `COMPLETED`. They remain readable and comparable conservatively, but they are not automatically promoted to complete or eligible for sanitized Git export.
+
+### Connection cleanup guarantee
+
+After the ODBC driver returns a connection, timeout setup and all subsequent work are protected by one cleanup boundary. Rollback and close are each attempted exactly once on normal completion, failure, cancellation, or interrupt; close is still attempted when rollback fails. The tool never commits or opens a replacement cleanup connection. A primary operation error remains primary with sanitized cleanup diagnostics attached, while a cleanup-only error fails the operation and is reflected in lifecycle evidence where a run root exists.

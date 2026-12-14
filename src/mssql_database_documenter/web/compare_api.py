@@ -30,7 +30,7 @@ def compare():
     exports = None
     if payload.get("export"):
         exports = {key: str(path) for key, path in export_comparison(result, _settings().output_root).items()}
-    return jsonify({"id": comparison_id, "runs": result["runs"], "warnings": result["warnings"], "semantic_note": result["semantic_note"], "summary": result["summary"], "categories": {name: value["count"] for name, value in result["categories"].items()}, "category_metadata": {name: {"path": value["path"], "status": value["status"], "availability": value["availability"], "summary": value["summary"]} for name, value in result["categories"].items()}, "exports": exports})
+    return jsonify({"id": comparison_id, "runs": result["runs"], "warnings": result["warnings"], "semantic_note": result["semantic_note"], "summary": result["summary"], "categories": {name: value["count"] for name, value in result["categories"].items()}, "category_metadata": {name: {"path": value["path"], "status": value["status"], "availability": value["availability"], "availability_evidence": value["availability_evidence"], "summary": value["summary"]} for name, value in result["categories"].items()}, "exports": exports})
 
 
 @compare_blueprint.get("/<comparison_id>")

@@ -32,6 +32,8 @@ EXPECTED_FAMILIES = {
     "change_tracking_status",
     "database_scoped_configurations",
     "xml_schema_collections",
+    "external_read_safety",
+    "row_level_security_read_safety",
 }
 
 EXPECTED_COMPARISONS = EXPECTED_FAMILIES | {"security_principals", "mssql_feature_support"}
@@ -78,7 +80,10 @@ class MetadataCompletenessTests(unittest.TestCase):
     def test_full_runner_writes_every_artifact_and_truthful_states(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             run = SequentialRun(
-                Settings(output_root=Path(directory) / "output"),
+                Settings(
+                    databases=("SchoolERP",),
+                    output_root=Path(directory) / "output",
+                ),
                 "SchoolERP",
             )
 
@@ -165,6 +170,7 @@ class MetadataCompletenessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             run = SequentialRun(
                 Settings(
+                    databases=("SchoolERP",),
                     output_root=Path(directory) / "output",
                     discover_security_metadata=True,
                 ),

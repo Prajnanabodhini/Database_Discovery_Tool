@@ -1,0 +1,31 @@
+# Prompt 04 - Git export privacy across all representations
+
+**Prerequisite:** 03 accepted. **Finding:** A-02 (P1). **Acceptance:** P01-P09. **Suggested commit:** `fix: enforce publication privacy across derivative evidence`.
+
+## Problem
+
+The audited reporting stage writes profile extrema and sample rows to per-table Markdown. `git_export.py` transforms the canonical profile/sample CSVs but copies derivative documents. `evidence_safety.py` verifies selected structured CSVs and general secret patterns, not all duplicated value-bearing representations. Therefore an export can contain an unknown value in a report after the CSV has been masked or excluded.
+
+## Required implementation
+
+- Build a data-flow inventory: canonical source artifacts, every generated report (object Markdown, executive HTML/Markdown, JSON, Mermaid, SQL definitions, summary, registry, control files, regenerated reports and any report copies), and each export entry point. Identify direct and indirect copies of samples, min/max, low-cardinality labels, errors and data-bearing fields. Treat unknown or legacy artifact schemas as untrusted. Document what is explicitly excluded from the Git handoff; do not accidentally make comparison/regeneration output publication-safe by naming it so.
+- Define the publication boundary around a staging directory; canonical local runs remain unchanged. Apply `exclude` and `masked_only` sample semantics, and `mask_unknown_text` / `aggregate_only` profile semantics, consistently to every representation in the published export. No raw option. Keep supported approved non-sensitive and structural metrics under the existing default policy only; `aggregate_only` withholds extrema and distribution labels even if otherwise permitted. Unknown text must not survive as a value in any derivative report. Never rely on secret-pattern matching alone.
+- Prefer regeneration of publication-specific derivative docs from sanitized structured evidence, with explicit omitted sections where appropriate. Alternatively exclude value-bearing derivatives that cannot be reconstructed reliably and record the omission; preserve non-value-bearing structure and evidence. Do not perform brittle global regex substitution as the only sanitization. Use escaping appropriate to Markdown/HTML/JSON/CSV; avoid raw HTML/script injection and spreadsheet formula injection when producing human-consumable derivatives. Keep current offline report regeneration separate from publication export.
+- Require a positive schema/representation contract for exportable artifacts, not blanket copying of arbitrary files with allowed extensions. Unknown/legacy artifacts that cannot be proved safe must be omitted with explicit evidence or block export. Assess SQL definitions, extended properties/defaults and logs for data-bearing literals; do not publish if their privacy cannot be established under the approved policy. Preserve structural usefulness and truthful omissions; no raw database content in Git.
+- Upgrade independent `audit_run_evidence` or a separate independent publication verifier so it validates every exported representation and selected policy, not merely exporter counters. Verify derivative provenance and rendered/decoded contents; fail closed for missing required classifications, unexpected paths/schema, raw values in disallowed sections, and inconsistent policy markers. A simple heuristic scan is a supplementary measure, not proof of semantic de-identification.
+- Rebuild the staged manifest/checksums and policy record after all transformations; verify the actual file set and every checksum. Record excluded/regenerated artifact counts, policy and source hash preservation. Do not publish staging on audit failure. Use a contained temporary destination and safe finalization; avoid a visible partial export on copy failure. Source canonical bytes, manifests and timestamps/content must not be edited; compare source hashes before/after. Keep path/junction defenses.
+- Preserve UI/CLI entry points and explain that local reports and local comparison/regeneration outputs are not automatically Git safe. Update README, safety model, runtime output contract, help/guide and export policy documentation. Do not advertise absolute de-identification.
+
+## Required regression tests
+
+Create a realistic synthetic manifested run using the actual reporting pipeline (not just isolated CSV fixtures). Include a unique unknown name/address canary in extrema, distributions, samples and generated table docs; known PII and credential fixtures must be synthetic. Exercise both profile policies and both sample policies as a matrix.
+
+- Under `exclude`, no sample payload or copied sample cell in a derivative artifact; sample index/masking metadata retained as appropriate.
+- Under `aggregate_only`, no profile extrema/distribution value in any derivative; aggregate counts/metrics preserved. Under default policy unknown text is pseudonymized consistently or omitted; binary redacted; known sensitive handled; explicitly reviewed safe structural value retained only where allowed.
+- Scan the entire exported file set for unique canaries (including decoded JSON/HTML/CSV/Markdown), and independently verify provenance, expected sections, manifests/checksums and source hash equality. A canary scan alone is not sufficient; assert structured policy contract too.
+- Inject a raw canary into a copied Markdown/HTML/JSON artifact after staging; the independent verifier rejects it or the unsupported artifact. Test unknown extra file/schema and legacy evidence. Test failing audit/copy leaves no publishable target, symlink/junction containment, no DB connection, no mutation of original evidence.
+- Verify metadata-only and full documentation exports; preserve non-sensitive structure and browsable reports, with truthful omission markers. Regress original export policy tests.
+
+## Gate
+
+No raw disallowed synthetic canary in any publication artifact, independent verification passes, source unchanged, failed exports not published, documentation accurate. Record the scope and residual disclosure risk of schema/aggregates/pseudonyms and require human approval before public sharing. If a representation cannot be safely handled, fail closed. Prompt 05 is still required before approving masked_only. STOP.

@@ -10,6 +10,7 @@ from typing import Any
 
 from .diff import compare_rows
 from .loaders import RunSnapshot, load_run
+from .availability import EvidenceAvailability
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +61,8 @@ CATALOGUES: dict[str, CatalogueSpec] = {
     "database_scoped_configurations": CatalogueSpec("02_Server_Database/DATABASE_SCOPED_CONFIGURATIONS.csv", ("configuration_id",), ("configuration_name", "configured_value", "value_for_secondary")),
     "xml_schema_collections": CatalogueSpec("05_Columns/XML_SCHEMA_COLLECTIONS.csv", ("xml_collection_id",), ("schema_name", "collection_name", "principal_id", "modify_date")),
     "security_principals": CatalogueSpec("02_Server_Database/SECURITY_PRINCIPALS.csv", ("principal_id",), ("principal_type", "authentication_type", "principal_name_sha256", "default_schema_name", "modify_date", "is_fixed_role")),
+    "external_read_safety": CatalogueSpec("04_Tables/EXTERNAL_TABLES.csv", ("object_id",), ("schema_name", "object_name")),
+    "row_level_security_read_safety": CatalogueSpec("04_Tables/SECURITY_PREDICATES.csv", ("target_object_id", "policy_object_id", "predicate_id"), ("target_schema", "target_object", "predicate_type", "operation_desc", "is_enabled")),
     "mssql_feature_support": CatalogueSpec("02_Server_Database/MSSQL_FEATURE_SUPPORT_OVERVIEW.csv", ("query_name",), ("feature_family", "status", "row_count", "evidence"), ("row_count",)),
 }
 
@@ -125,10 +128,81 @@ def _definition_records(snapshot: RunSnapshot) -> list[dict[str, Any]]:
     return rows
 
 
-def _availability_status(availability: dict[str, bool]) -> str:
-    if all(availability.values()): return "AVAILABLE"
-    if any(availability.values()): return "NOT_COMPARABLE"
+def _protect_legacy_profile_extrema(
+    rows: dict[str, list[dict[str, Any]]],
+) -> tuple[dict[str, list[dict[str, Any]]], bool]:
+    """Prevent lexical legacy extrema from being compared with native-v1 values."""
+    labels = list(rows)
+    indexed = {
+        label: {
+            (str(row.get("schema_name") or "").casefold(), str(row.get("object_name") or "").casefold(), str(row.get("column_name") or "").casefold()): row
+            for row in values
+        }
+        for label, values in rows.items()
+    }
+    identities = {identity for values in indexed.values() for identity in values}
+    incompatible: set[tuple[str, str, str]] = set()
+    for identity in identities:
+        versions = {
+            str(indexed[label][identity].get("extrema_semantics_version") or "LEGACY_LEXICAL_OR_UNKNOWN")
+            for label in labels if identity in indexed[label]
+        }
+        if versions != {"native-sql-v1"}:
+            incompatible.add(identity)
+    if not incompatible:
+        return rows, False
+    protected: dict[str, list[dict[str, Any]]] = {}
+    marker = "[NOT_COMPARABLE_LEGACY_EXTREMA]"
+    for label, values in rows.items():
+        protected[label] = []
+        for source in values:
+            row = dict(source)
+            identity = (str(row.get("schema_name") or "").casefold(), str(row.get("object_name") or "").casefold(), str(row.get("column_name") or "").casefold())
+            if identity in incompatible:
+                row["minimum_value"] = marker
+                row["maximum_value"] = marker
+            protected[label].append(row)
+    return protected, True
+
+
+def _availability_status(availability: dict[str, EvidenceAvailability]) -> str:
+    if all(item.absence_supported for item in availability.values()): return "AVAILABLE"
+    if any(item.observed_supported or item.artifact_present for item in availability.values()): return "NOT_COMPARABLE"
     return "NOT_AVAILABLE"
+
+
+def _availability(
+    snapshots: list[RunSnapshot], labels: list[str], category: str,
+    *, path: str | None = None, required_fields: tuple[str, ...] = (),
+    rows: dict[str, list[dict[str, Any]]] | None = None, keys: tuple[str, ...] = (),
+) -> dict[str, EvidenceAvailability]:
+    decisions: dict[str, EvidenceAvailability] = {}
+    for label, snapshot in zip(labels, snapshots, strict=True):
+        decision = snapshot.evidence_availability(category)
+        invalid_reason = ""
+        if path and snapshot.exists(path) and required_fields:
+            headers = set(snapshot.csv_headers(path))
+            missing = sorted(set(required_fields) - headers)
+            if missing:
+                invalid_reason = f"Artifact schema is missing required fields: {', '.join(missing)}."
+        if not invalid_reason and rows is not None and keys:
+            identities = [tuple(str(row.get(field) or "").strip().casefold() for field in keys) for row in rows[label]]
+            if len(identities) != len(set(identities)):
+                invalid_reason = "Artifact contains duplicate comparison identities."
+        if invalid_reason:
+            decision = EvidenceAvailability("FAILED", invalid_reason, "comparison-source-validation", decision.artifact_present)
+        decisions[label] = decision
+    return decisions
+
+
+def _category_payload(path: str, compared: list[dict[str, Any]], availability: dict[str, EvidenceAvailability]) -> dict[str, Any]:
+    return {
+        "path": path, "rows": compared, "count": len(compared),
+        "availability": {label: item.artifact_present for label, item in availability.items()},
+        "availability_evidence": {label: item.as_dict() for label, item in availability.items()},
+        "availability_legacy_semantics": "artifact_present_only; use availability_evidence for comparison decisions",
+        "status": _availability_status(availability),
+    }
 
 
 def compare_run_paths(runs: list[RunSnapshot | str]) -> dict[str, Any]:
@@ -142,32 +216,36 @@ def compare_run_paths(runs: list[RunSnapshot | str]) -> dict[str, Any]:
     categories: dict[str, Any] = {}
     for name, spec in CATALOGUES.items():
         rows = {label: snapshot.csv(spec.path) for label, snapshot in zip(labels, snapshots, strict=True)}
-        availability = {label: snapshot.exists(spec.path) for label, snapshot in zip(labels, snapshots, strict=True)}
+        if name == "column_profiles":
+            rows, legacy_extrema = _protect_legacy_profile_extrema(rows)
+            if legacy_extrema:
+                warnings.append("Column-profile extrema from legacy lexical/unknown semantics were marked NOT_COMPARABLE and excluded from value comparison.")
+        availability = _availability(snapshots, labels, name, path=spec.path, required_fields=spec.keys + spec.fields, rows=rows, keys=spec.keys)
         compared = compare_rows(rows, spec.keys, spec.fields, spec.numeric, spec.definition, availability)
-        categories[name] = {"path": spec.path, "rows": compared, "count": len(compared), "availability": availability, "status": _availability_status(availability)}
+        categories[name] = _category_payload(spec.path, compared, availability)
     summary_path = "02_Server_Database/DATABASE_SUMMARY_METRICS.json"
-    summary_availability = {label: snapshot.exists(summary_path) for label, snapshot in zip(labels, snapshots, strict=True)}
+    summary_availability = _availability(snapshots, labels, "database_summary")
     summary_rows = {label: _flatten_metrics(snapshot.json(summary_path) or {}) for label, snapshot in zip(labels, snapshots, strict=True)}
     summary_compared = compare_rows(summary_rows, ("metric",), ("value",), ("value",), availability=summary_availability)
-    categories["database_summary"] = {"path": summary_path, "rows": summary_compared, "count": len(summary_compared), "availability": summary_availability, "status": _availability_status(summary_availability)}
+    categories["database_summary"] = _category_payload(summary_path, summary_compared, summary_availability)
 
     types_path = "05_Columns/COLUMN_CATALOGUE.csv"
-    types_availability = {label: snapshot.exists(types_path) for label, snapshot in zip(labels, snapshots, strict=True)}
+    types_availability = _availability(snapshots, labels, "data_types")
     type_rows = {label: _type_records(snapshot) for label, snapshot in zip(labels, snapshots, strict=True)}
     types_compared = compare_rows(type_rows, ("data_type",), ("column_count",), ("column_count",), availability=types_availability)
-    categories["data_types"] = {"path": types_path, "rows": types_compared, "count": len(types_compared), "availability": types_availability, "status": _availability_status(types_availability)}
+    categories["data_types"] = _category_payload(types_path, types_compared, types_availability)
 
     definition_paths = ("08_Views/VIEW_CATALOGUE.csv", "09_Stored_Procedures/STORED_PROCEDURE_CATALOGUE.csv", "10_Functions/FUNCTION_CATALOGUE.csv", "11_Triggers/TRIGGER_CATALOGUE.csv")
-    definition_availability = {label: any(snapshot.exists(path) for path in definition_paths) for label, snapshot in zip(labels, snapshots, strict=True)}
+    definition_availability = _availability(snapshots, labels, "definition_hashes")
     definition_rows = {label: _definition_records(snapshot) for label, snapshot in zip(labels, snapshots, strict=True)}
     definition_compared = compare_rows(definition_rows, ("object_type", "schema_name", "object_name"), ("definition_sha256",), definition_field="definition_sanitized", availability=definition_availability)
-    categories["definition_hashes"] = {"path": "programmable object catalogues", "rows": definition_compared, "count": len(definition_compared), "availability": definition_availability, "status": _availability_status(definition_availability)}
+    categories["definition_hashes"] = _category_payload("programmable object catalogues", definition_compared, definition_availability)
 
     for name, path in {"data_quality": "17_Data_Quality/DATA_QUALITY_SUMMARY.md", "coverage": "00_Run_Metadata/DISCOVERY_COVERAGE.md"}.items():
         rows = {label: _text_record(snapshot, path) for label, snapshot in zip(labels, snapshots, strict=True)}
-        availability = {label: snapshot.exists(path) for label, snapshot in zip(labels, snapshots, strict=True)}
+        availability = _availability(snapshots, labels, name)
         compared = compare_rows(rows, ("document",), ("sha256",), definition_field="text", availability=availability)
-        categories[name] = {"path": path, "rows": compared, "count": len(compared), "availability": availability, "status": _availability_status(availability)}
+        categories[name] = _category_payload(path, compared, availability)
     for payload in categories.values():
         for row in payload["rows"]:
             row["databases"] = [
@@ -183,4 +261,4 @@ def compare_run_paths(runs: list[RunSnapshot | str]) -> dict[str, Any]:
     summary["category_count"] = len(categories)
     summary["category_row_counts"] = {name: payload["count"] for name, payload in categories.items()}
     summary["scope_note"] = "Every displayed/exported category row is counted once. Analytical categories may intentionally describe overlapping source evidence."
-    return {"schema_version": 4, "runs": run_meta, "warnings": warnings, "semantic_note": "Structural evidence only. The comparison does not infer cause, business equivalence, or runtime behavior.", "summary": summary, "categories": categories}
+    return {"schema_version": 5, "runs": run_meta, "warnings": warnings, "semantic_note": "Structural evidence only. ADDED and REMOVED require complete category evidence on the absent side; uncertain, partial, skipped, inaccessible, failed, and legacy-placeholder evidence is NOT_COMPARABLE. The comparison does not infer cause, business equivalence, or runtime behavior.", "summary": summary, "categories": categories}

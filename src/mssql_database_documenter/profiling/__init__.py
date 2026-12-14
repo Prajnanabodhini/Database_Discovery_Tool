@@ -24,6 +24,9 @@ from .sampler import (
     sample_failure_status,
     sanitize_sample_rows,
 )
+from .read_safety import (
+    DataReadSafetyDecision, evaluate_data_read_safety, evaluate_run_data_read_safety,
+)
 
 
 def known_row_estimate(table_sizes: dict[str, dict[str, Any]], key: str) -> int | None:
@@ -52,6 +55,7 @@ __all__ = (
     "EXTERNAL_VIEW_PRIMITIVES", "SENSITIVE_CATEGORIES", "SensitivityResult",
     "SensitivityRule", "VIEW_SAMPLE_ALLOWED_STATUS", "VIEW_SAMPLE_DENIED_STATUS",
     "ViewSampleEligibility", "classify_sensitivity",
+    "DataReadSafetyDecision", "evaluate_data_read_safety", "evaluate_run_data_read_safety",
     "SamplePlan", "SanitizedSample", "build_sample_plan",
     "evaluate_view_sample_eligibility", "known_row_estimate",
     "load_sensitivity_overrides", "mask_value", "sample_failure_status",

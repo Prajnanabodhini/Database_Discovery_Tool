@@ -22,6 +22,9 @@ def profile_data(row_count: int) -> dict[str, list[dict[str, object]]]:
         }],
         "table_sizes": [{"schema_name": "dbo", "object_name": "Fact", "row_count": row_count}],
         "extended_properties": [],
+        "tables": [{"schema_name": "dbo", "object_name": "Fact", "object_id": 1}],
+        "dependencies": [], "synonyms": [], "external_tables": [],
+        "security_predicates": [],
     }
 
 
@@ -131,6 +134,7 @@ class ModePolicyTests(unittest.TestCase):
             output = Path(directory) / "output"
             settings = Settings(
                 discovery_mode="full-readonly",
+                databases=("School",),
                 full_readonly_profile_threshold=FULL_PROFILE_HARD_CEILING + 1,
                 output_root=output,
             )

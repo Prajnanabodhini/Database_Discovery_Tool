@@ -64,10 +64,29 @@ def _get(source: Mapping[str, str], name: str, default: str = "") -> str:
     return value if value is not None else default
 
 
+def _validate_database_name(value: object, *, configured: bool) -> str:
+    if not isinstance(value, str):
+        raise ConfigurationError("Configured database selection is malformed")
+    clean = value.strip()
+    if not clean or len(clean) > 128 or any(ord(char) < 32 for char in clean):
+        raise ConfigurationError("Configured database selection is malformed")
+    if configured and clean != value:
+        raise ConfigurationError("Configured database names must be normalized at the input boundary")
+    return clean
+
+
+def _validate_database_tuple(values: tuple[str, ...], *, configured: bool) -> tuple[str, ...]:
+    normalized = tuple(_validate_database_name(value, configured=configured) for value in values)
+    if len(normalized) != len(set(normalized)):
+        raise ConfigurationError("Configured database names must be exactly unique")
+    return normalized
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     server: str = ""
     databases: tuple[str, ...] = ()
+    configured_databases: tuple[str, ...] = ()
     driver: str = "ODBC Driver 18 for SQL Server"
     trusted_connection: bool = True
     username: str = ""
@@ -118,13 +137,16 @@ class Settings:
         merged = dict(_read_dotenv(dotenv_path)) if dotenv_path else {}
         merged.update(dict(os.environ if env is None else env))
 
-        database_list = [item.strip() for item in _get(merged, "MSSQL_DATABASES").split(",") if item.strip()]
+        raw_database_list = _get(merged, "MSSQL_DATABASES")
+        database_parts = raw_database_list.split(",") if raw_database_list else []
+        if database_parts and any(not item.strip() for item in database_parts):
+            raise ConfigurationError("MSSQL_DATABASES contains an empty database name")
+        database_list = [item.strip() for item in database_parts]
         single_database = _get(merged, "MSSQL_DATABASE").strip()
         if single_database and database_list:
             raise ConfigurationError("Set MSSQL_DATABASE or MSSQL_DATABASES, not both")
         databases = tuple(database_list or ([single_database] if single_database else []))
-        if len(databases) != len(set(name.casefold() for name in databases)):
-            raise ConfigurationError("Configured database names must be unique")
+        databases = _validate_database_tuple(databases, configured=True)
 
         mode = _get(merged, "DISCOVERY_MODE", "metadata+logic").strip().lower()
         if mode not in VALID_MODES:
@@ -151,6 +173,7 @@ class Settings:
         return cls(
             server=_get(merged, "MSSQL_SERVER").strip(),
             databases=databases,
+            configured_databases=databases,
             driver=_get(merged, "MSSQL_DRIVER", "ODBC Driver 18 for SQL Server").strip(),
             trusted_connection=_parse_bool(_get(merged, "MSSQL_TRUSTED_CONNECTION", "true"), "MSSQL_TRUSTED_CONNECTION"),
             username=_get(merged, "MSSQL_USERNAME").strip(),
@@ -192,13 +215,48 @@ class Settings:
             git_export_profile_value_policy=git_export_profile_value_policy,
         )
 
-    def with_database_override(self, database: str | None) -> "Settings":
+    def with_database_override(self, database: object | None) -> "Settings":
+        allowlist = self.database_allowlist()
         if database is None:
-            return self
-        clean = database.strip()
-        if not clean:
-            raise ConfigurationError("--database cannot be empty")
-        return replace(self, databases=(clean,))
+            selected = self.selected_databases()
+            return replace(self, databases=selected, configured_databases=allowlist)
+        canonical = self.require_configured_database(database)
+        return replace(self, databases=(canonical,), configured_databases=allowlist)
+
+    def database_allowlist(self) -> tuple[str, ...]:
+        """Return the immutable configured live-database authorization boundary."""
+        raw = self.configured_databases or self.databases
+        return _validate_database_tuple(raw, configured=True)
+
+    def require_configured_database(self, database: object) -> str:
+        """Resolve one exact configured identity without server enumeration."""
+        clean = _validate_database_name(database, configured=False)
+        allowlist = self.database_allowlist()
+        if clean in allowlist:
+            return clean
+        folded_matches = [name for name in allowlist if name.casefold() == clean.casefold()]
+        if len(folded_matches) > 1:
+            raise ConfigurationError("Database selection is case-ambiguous; use an exact configured identity")
+        if folded_matches:
+            raise ConfigurationError("Database selection must use the exact configured identity")
+        raise ConfigurationError("Database selection is not in the configured allowlist")
+
+    def selected_databases(self, *, required: bool = False) -> tuple[str, ...]:
+        """Validate selected targets as an exact, duplicate-free allowlist subset."""
+        allowlist = self.database_allowlist()
+        selected = _validate_database_tuple(self.databases, configured=True)
+        if required and not selected:
+            raise ConfigurationError("A configured database selection is required for a live operation")
+        for database in selected:
+            if database not in allowlist:
+                raise ConfigurationError("Database selection is not in the configured allowlist")
+        return selected
+
+    def require_selected_database(self, database: object) -> str:
+        canonical = self.require_configured_database(database)
+        if canonical not in self.selected_databases(required=True):
+            raise ConfigurationError("Database is configured but is outside the selected operation scope")
+        return canonical
 
     def with_mode_override(self, mode: str | None) -> "Settings":
         if mode is None:
@@ -211,8 +269,7 @@ class Settings:
     def validate_for_connection(self) -> None:
         if not self.server:
             raise ConfigurationError("MSSQL_SERVER is required for a live connection")
-        if not self.databases:
-            raise ConfigurationError("MSSQL_DATABASE or MSSQL_DATABASES is required for a live connection")
+        self.selected_databases(required=True)
         if not self.driver:
             raise ConfigurationError("MSSQL_DRIVER is required for a live connection")
         if self.trusted_connection:
@@ -234,6 +291,7 @@ class Settings:
         return {
             "server": server or "[NOT CONFIGURED]",
             "databases": list(self.databases),
+            "configured_databases": list(self.database_allowlist()),
             "driver": self.driver,
             "trusted_connection": self.trusted_connection,
             "username": "[REDACTED]" if self.username else "[NOT SET]",

@@ -5,7 +5,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ..profiling import within_safety_threshold as _within_safety_threshold
+from ..profiling import (
+    evaluate_run_data_read_safety,
+    within_safety_threshold as _within_safety_threshold,
+)
 from ..runtime import object_key as _object_key, quote_identifier as _qid, write_csv as _csv
 from .inference import normalized_identifier as _normalized_identifier
 
@@ -88,21 +91,39 @@ class RelationshipStagesMixin:
             source_key = f"{row['source_schema']}.{row['source_object']}"; target_key = f"{row['target_schema']}.{row['target_object']}"
             composite = row.get("classification") == "DECLARED_FK" and fk_counts.get((str(row["source_schema"]), str(row["source_object"]), str(row.get("constraint_name") or "")), 0) > 1
             validation: dict[str, Any] | None = None
+            validation_skip_reason = ""
             if (
                 not composite
                 and _within_safety_threshold(sizes, source_key, self.mode_policy.relationship_validation_threshold)
                 and _within_safety_threshold(sizes, target_key, self.mode_policy.relationship_validation_threshold)
             ):
-                scol = _qid(str(row["source_column"])); tcol = _qid(str(row["target_column"]))
-                sql = (
-                    f"SELECT COUNT_BIG(*) AS source_rows, SUM(CASE WHEN s.{scol} IS NULL THEN 1 ELSE 0 END) AS null_source_values, "
-                    f"COUNT_BIG(DISTINCT s.{scol}) AS source_distinct_values, "
-                    f"SUM(CASE WHEN s.{scol} IS NOT NULL AND t.{tcol} IS NULL THEN 1 ELSE 0 END) AS orphan_rows "
-                    f"FROM {_qid(str(row['source_schema']))}.{_qid(str(row['source_object']))} AS s "
-                    f"LEFT JOIN {_qid(str(row['target_schema']))}.{_qid(str(row['target_object']))} AS t ON t.{tcol} = s.{scol}"
-                )
-                result = self.fetch_dynamic(sql, prompt="10", stage="relationship_validation", schema=str(row["source_schema"]), obj=str(row["source_object"]), query_name=str(row["source_column"]))
-                validation = result[0] if result else None
+                source_column = column_lookup.get((source_key, str(row["source_column"])))
+                target_column = column_lookup.get((target_key, str(row["target_column"])))
+                if any(column and column.get("is_computed") for column in (source_column, target_column)):
+                    validation_skip_reason = "SKIPPED_COMPUTED_RELATIONSHIP_COLUMN"
+                else:
+                    source_safety = evaluate_run_data_read_safety(
+                        self, schema_name=str(row["source_schema"]),
+                        object_name=str(row["source_object"]), object_type="USER_TABLE",
+                    )
+                    target_safety = evaluate_run_data_read_safety(
+                        self, schema_name=str(row["target_schema"]),
+                        object_name=str(row["target_object"]), object_type="USER_TABLE",
+                    )
+                    if not source_safety.allowed or not target_safety.allowed:
+                        denied = source_safety if not source_safety.allowed else target_safety
+                        validation_skip_reason = f"{denied.status}:{denied.reason_text}"
+                    else:
+                        scol = _qid(str(row["source_column"])); tcol = _qid(str(row["target_column"]))
+                        sql = (
+                            f"SELECT COUNT_BIG(*) AS source_rows, SUM(CASE WHEN s.{scol} IS NULL THEN 1 ELSE 0 END) AS null_source_values, "
+                            f"COUNT_BIG(DISTINCT s.{scol}) AS source_distinct_values, "
+                            f"SUM(CASE WHEN s.{scol} IS NOT NULL AND t.{tcol} IS NULL THEN 1 ELSE 0 END) AS orphan_rows "
+                            f"FROM {_qid(str(row['source_schema']))}.{_qid(str(row['source_object']))} AS s "
+                            f"LEFT JOIN {_qid(str(row['target_schema']))}.{_qid(str(row['target_object']))} AS t ON t.{tcol} = s.{scol}"
+                        )
+                        result = self.fetch_dynamic(sql, prompt="10", stage="relationship_validation", schema=str(row["source_schema"]), obj=str(row["source_object"]), query_name=str(row["source_column"]))
+                        validation = result[0] if result else None
             if validation:
                 source_rows = int(validation.get("source_rows") or 0); nulls = int(validation.get("null_source_values") or 0)
                 orphan_count = int(validation.get("orphan_rows") or 0); distincts = int(validation.get("source_distinct_values") or 0); nonnull = source_rows - nulls
@@ -114,7 +135,7 @@ class RelationshipStagesMixin:
                 cardinality.append({**row, "likely_cardinality": likely, "optionality": "OPTIONAL" if nulls else "REQUIRED_IN_CURRENT_DATA", "validation_status": "DATA_VALIDATED"})
                 orphans.append({**row, "source_rows": source_rows, "null_source_values": nulls, "orphan_rows": orphan_count, "matched_rows": nonnull - orphan_count, "orphan_percent": round(orphan_count * 100.0 / nonnull, 4) if nonnull else 0.0, "analysis_status": "DATA_VALIDATED"})
             else:
-                reason = "COMPOSITE_RELATIONSHIP_NOT_SCANNED_PER_COLUMN" if composite else "SKIPPED_FOR_SAFETY_OR_ACCESS"
+                reason = validation_skip_reason or ("COMPOSITE_RELATIONSHIP_NOT_SCANNED_PER_COLUMN" if composite else "SKIPPED_FOR_SAFETY_OR_ACCESS")
                 cardinality.append({**row, "likely_cardinality": "N:1" if not composite else "UNKNOWN", "optionality": "UNKNOWN", "validation_status": reason})
                 orphans.append({**row, "source_rows": "", "null_source_values": "", "orphan_rows": "", "matched_rows": "", "orphan_percent": "", "analysis_status": reason})
 

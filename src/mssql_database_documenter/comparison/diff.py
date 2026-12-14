@@ -7,6 +7,7 @@ import json
 from typing import Any, Iterable
 
 from .normalizers import number, stable_key, stable_text
+from .availability import EvidenceAvailability, coerce_availability
 
 
 def row_status_tokens(row: dict[str, Any]) -> frozenset[str]:
@@ -37,17 +38,17 @@ def row_matches_status(row: dict[str, Any], requested: str) -> bool:
     return wanted in tokens
 
 
-def _pair_status(left: dict[str, Any] | None, right: dict[str, Any] | None, fields: tuple[str, ...], left_available: bool, right_available: bool) -> str:
-    if not left_available and not right_available:
-        return "NOT_AVAILABLE"
-    if not left_available or not right_available:
+def _pair_status(left: dict[str, Any] | None, right: dict[str, Any] | None, fields: tuple[str, ...], left_available: EvidenceAvailability, right_available: EvidenceAvailability) -> str:
+    if left_available.visibility_scope != right_available.visibility_scope:
         return "NOT_COMPARABLE"
     if left is None and right is None:
         return "NOT_AVAILABLE"
     if left is None:
-        return "ADDED"
+        return "ADDED" if left_available.absence_supported and right_available.observed_supported else "NOT_COMPARABLE"
     if right is None:
-        return "REMOVED"
+        return "REMOVED" if right_available.absence_supported and left_available.observed_supported else "NOT_COMPARABLE"
+    if not left_available.observed_supported or not right_available.observed_supported:
+        return "NOT_COMPARABLE"
     return "UNCHANGED" if all(stable_text(left.get(field)) == stable_text(right.get(field)) for field in fields) else "CHANGED"
 
 
@@ -79,7 +80,7 @@ def compare_rows(
     compare_fields: tuple[str, ...],
     numeric_fields: tuple[str, ...] = (),
     definition_field: str | None = None,
-    availability: dict[str, bool] | None = None,
+    availability: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     labels = list(run_rows)
     if len(labels) not in {2, 3}:
@@ -88,7 +89,10 @@ def compare_rows(
         label: {tuple(stable_key(row.get(field)) for field in key_fields): dict(row) for row in rows}
         for label, rows in run_rows.items()
     }
-    available = availability or {label: True for label in labels}
+    available = {
+        label: coerce_availability((availability or {}).get(label, True))
+        for label in labels
+    }
     keys = sorted({key for rows in indexed.values() for key in rows})
     results: list[dict[str, Any]] = []
     for key in keys:
@@ -102,7 +106,21 @@ def compare_rows(
             overall = _timeline_pattern(events, pairs["A_TO_B"], pairs["B_TO_C"], pairs["A_TO_C"])
         else:
             overall = pairs["A_TO_B"]
-        row: dict[str, Any] = {"identity": dict(zip(key_fields, key, strict=True)), "status": overall, "intervals": pairs, "runs": {}}
+        row: dict[str, Any] = {
+            "identity": dict(zip(key_fields, key, strict=True)), "status": overall,
+            "intervals": pairs, "runs": {},
+            "availability": {label: available[label].as_dict() for label in labels},
+            "pair_availability": {
+                pair: {
+                    "status": status,
+                    "comparable": status not in {"NOT_AVAILABLE", "NOT_COMPARABLE"},
+                    "reason": "Both records are observable." if status in {"CHANGED", "UNCHANGED"} else
+                              "The absent side has complete category evidence." if status in {"ADDED", "REMOVED"} else
+                              "Category evidence does not support a reliable absence or aligned comparison.",
+                }
+                for pair, status in pairs.items()
+            },
+        }
         if len(labels) == 3:
             row["timeline_events"] = events
             if overall == "CHANGED_BOTH": row["legacy_status_alias"] = "CHANGED_BOTH_INTERVALS"
@@ -116,8 +134,9 @@ def compare_rows(
             for left_index, right_index, name in ((0, 1, "B_MINUS_A"), (1, 2, "C_MINUS_B"), (0, 2, "C_MINUS_A")):
                 if right_index >= len(values): continue
                 left, right = values[left_index], values[right_index]
-                field_delta[name] = None if left is None or right is None else right - left
-                field_delta[name + "_PERCENT"] = None if left in (None, 0) or right is None else ((right - left) * 100.0 / left)
+                comparable = pairs.get(name.replace("B_MINUS_A", "A_TO_B").replace("C_MINUS_B", "B_TO_C").replace("C_MINUS_A", "A_TO_C")) in {"CHANGED", "UNCHANGED"}
+                field_delta[name] = None if not comparable or left is None or right is None else right - left
+                field_delta[name + "_PERCENT"] = None if not comparable or left in (None, 0) or right is None else ((right - left) * 100.0 / left)
             deltas[field] = field_delta
         if deltas: row["numeric_deltas"] = deltas
         if definition_field:
@@ -130,7 +149,7 @@ def compare_rows(
                 if right_index >= len(labels): continue
                 left = stable_text((records[labels[left_index]] or {}).get(definition_field)).splitlines()
                 right = stable_text((records[labels[right_index]] or {}).get(definition_field)).splitlines()
-                if left != right:
+                if pairs.get(name) in {"CHANGED", "UNCHANGED"} and left != right:
                     diffs[name] = "\n".join(difflib.unified_diff(left, right, fromfile=labels[left_index], tofile=labels[right_index], lineterm=""))
             if diffs: row["definition_diffs"] = diffs
         results.append(row)

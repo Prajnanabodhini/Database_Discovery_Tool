@@ -32,7 +32,21 @@ An unknown, empty, multi-statement, unparsable, or suspicious query is denied. C
 - Output and Git-export paths are resolved beneath configured roots. Absolute paths, traversal, and symlink escapes are rejected.
 - Logs and configuration responses are redacted. Generated samples use the v2 masking rules.
 - Comparison is read-only. Files are created only for an explicit export request.
-- Git handoff is never automatic; an explicit action scans a manifested output run for forbidden files and configured sensitive values before copying.
+- Git handoff is never automatic. An explicit action builds temporary publication staging from positively contracted CSV fields, policy-transformed profiles/samples, and regenerated publication summaries. Arbitrary documents, SQL, errors, definitions, comparison output, and report regenerations are not trusted merely because of their extension.
+- The independent publication verifier checks every staged path, schema, rendered publication document, manifest entry, checksum, omission count, and source-tree preservation hash before atomic finalization. Human approval is still required: structural names, aggregates, and pseudonyms retain residual disclosure risk, and the tool does not claim absolute de-identification.
+- Under `masked_only`, local sensitivity labels never authorize raw publication. Every nonempty sample cell is independently redacted or given a per-export `[PUBMASK:…]` token; malformed CSVs, duplicate headers, and row-width mismatches fail closed. Existing local mask-like text is rewrapped rather than trusted as provenance.
+
+### Sample persistence review
+
+Driver-returned sample rows remain in memory until `sanitize_sample_rows` classifies and
+masks them; only the returned sanitized rows are written to the local sample CSV and
+object-document data model. Query failures and timeouts persist an empty sample with a
+truthful status rather than partially returned raw rows. Final sensitivity reconciliation
+can strengthen and rewrite earlier local profile evidence before the run audit. Cancelled,
+partial, or otherwise unaudited local runs are diagnostic evidence only and are not
+publication-safe. This review found no direct write of a value already classified as
+sensitive before the masking boundary; unknown local content still receives no
+publication authorization and is independently transformed or excluded during Git export.
 
 ## Classification reconciliation gate
 
@@ -44,7 +58,7 @@ diagnostic evidence: do not browse its raw sensitive fields unnecessarily, do no
 share it, and do not Git-export it. Repair the pipeline and create a fresh run rather
 than editing canonical evidence in place.
 
-The `0.3.1` implementation performs this reconciliation before writing the final
+The `0.3.2` implementation performs this reconciliation before writing the final
 sensitivity catalogue and before the independent evidence audit. This is covered by
 an offline regression that starts with an `Unknown` raw profile value and applies a
 later sample-based PII classification. Historical failed evidence is not repaired in
@@ -53,3 +67,9 @@ place and remains ineligible for export.
 ## Known boundary
 
 The application guard controls only SQL issued by this application. It cannot repair an over-privileged database login, prevent another program from using those credentials, or guarantee that a large read query has negligible production impact.
+
+## Connection resource lifecycle
+
+Every driver-returned connection enters cleanup protection before query-timeout setup or any cursor operation. Exit always attempts rollback and then attempts close exactly once, including normal completion, setup failure, query failure, cancellation, and interrupts. A rollback failure cannot prevent the close attempt. The tool never commits, retries discovery automatically, or opens a replacement connection as cleanup.
+
+When an operation or setup error already exists, that primary exception is retained and sanitized rollback/close diagnostics are attached as secondary evidence. Cleanup-only failure makes the operation fail; it is never reported as a clean completion. CLI, inventory, full discovery, and Web job boundaries redact configured server, user, password, and connection-string password material before reporting diagnostics.

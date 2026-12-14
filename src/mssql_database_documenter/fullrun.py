@@ -9,10 +9,11 @@ from typing import Any, Callable, Iterable
 
 from .analysis.stages import AnalysisStagesMixin
 from .config import Settings
-from .connection import connect
+from .connection import ConnectionCleanupError, connect
 from .contracts import EVIDENCE_CLASSES, EXTRA_OUTPUTS, REQUIRED_OUTPUTS
 from .evidence_safety import audit_run_evidence
 from .inventory import OUTPUT_FOLDERS, _new_run_directory, safe_path_component
+from .lifecycle import evaluate_lifecycle, full_stage_plan
 from .lineage import SQL_AGENT_PIPELINE_HEADERS, SQL_AGENT_REFERENCE_HEADERS, analyze_agent_steps
 # Compatibility aliases keep the pre-modularization helper import surface stable.
 from .lineage.static_sql import (
@@ -73,16 +74,16 @@ class SequentialRun(
         progress_callback: Callable[[dict[str, Any]], None] | None = None,
         cancel_requested: Callable[[], bool] | None = None,
     ) -> None:
-        self.settings = settings
-        self.database = database
-        self.mode_policy = resolve_mode_policy(settings)
-        self.run_id, self.root = _new_run_directory(settings.output_root, database)
+        self.settings = settings.with_database_override(database)
+        self.database = self.settings.selected_databases(required=True)[0]
+        self.mode_policy = resolve_mode_policy(self.settings)
+        self.run_id, self.root = _new_run_directory(self.settings.output_root, self.database)
         self.errors: list[dict[str, Any]] = []
         self.status: list[dict[str, Any]] = []
         self.data: dict[str, Any] = {}
-        self.sensitive_values = (settings.password, settings.username, settings.server)
-        self.mask_salt = hashlib.sha256(f"mssql-database-documenter|{database}".encode()).hexdigest()
-        self.sensitivity_overrides = load_sensitivity_overrides(settings.sensitivity_overrides_file)
+        self.sensitive_values = (self.settings.password, self.settings.username, self.settings.server)
+        self.mask_salt = hashlib.sha256(f"mssql-database-documenter|{self.database}".encode()).hexdigest()
+        self.sensitivity_overrides = load_sensitivity_overrides(self.settings.sensitivity_overrides_file)
         self.connection: Any = None
         self.cursor: ReadOnlyCursor | None = None
         self.stop_after = stop_after
@@ -90,6 +91,15 @@ class SequentialRun(
         self.cancel_requested = cancel_requested or (lambda: False)
         self.cancelled = False
         self.failed = False
+        self.run_kind = "full-discovery" if stop_after == "21" else "staged-discovery"
+        self.intended_operation = (
+            "full-discovery" if stop_after == "21" else f"discovery-through-prompt-{stop_after}"
+        )
+        self.expected_stage_plan = full_stage_plan(self.mode_policy)
+        self.started_utc = datetime.now(timezone.utc).isoformat()
+        self.finished_utc = ""
+        self.stop_reason = ""
+        self.operation_phase = "RUNNING"
 
     def _progress(self, prompt: str, stage: str, status: str, **extra: Any) -> None:
         if self.progress_callback:
@@ -103,6 +113,21 @@ class SequentialRun(
 
     def resolved_configuration(self) -> dict[str, object]:
         return {**self.settings.sanitized(), "resolved_mode_policy": self.mode_policy.as_dict()}
+
+    def lifecycle_snapshot(self) -> dict[str, object]:
+        return evaluate_lifecycle(
+            run_kind=self.run_kind,
+            intended_operation=self.intended_operation,
+            resolved_mode=self.settings.discovery_mode,
+            expected_stage_plan=self.expected_stage_plan,
+            stages=self.status,
+            phase=self.operation_phase,
+            warning_count=len(self.errors),
+            stop_after=self.stop_after if self.run_kind == "staged-discovery" else None,
+            stop_reason=self.stop_reason,
+            started_utc=self.started_utc,
+            finished_utc=self.finished_utc,
+        )
 
     def classify_column(
         self, column_name: str, *, schema: str = "", table: str = "",
@@ -306,22 +331,83 @@ class SequentialRun(
             self.stage("19", "required_outputs", self.prompt19_required)
             self.stage("20", "environment_evidence", self.prompt20_environment)
             self.stage("21", "final_code_review", self.prompt21_review)
-        except _RequestedStageComplete:
-            pass
-        except DiscoveryCancelled:
+        except _RequestedStageComplete as exc:
+            cleanup_diagnostics = tuple(getattr(exc, "cleanup_diagnostics", ()))
+            if cleanup_diagnostics:
+                self.failed = True
+                self.operation_phase = "FAILED"
+                self.stop_reason = "CONNECTION_CLEANUP_FAILURE"
+                self.finished_utc = datetime.now(timezone.utc).isoformat()
+                now = self.finished_utc
+                self.status.append({
+                    "prompt": "99", "stage": "connection_cleanup", "status": "FAILED",
+                    "started_utc": now, "finished_utc": now,
+                })
+                cleanup_error = ConnectionCleanupError(cleanup_diagnostics)
+                self._error(
+                    "99", "connection_cleanup", "", "", "rollback_close", cleanup_error,
+                    "Requested staged operation could not close cleanly",
+                    "Run finalized as failed",
+                )
+                self.finalize()
+                raise cleanup_error from None
+            self.operation_phase = "SUCCESS"
+            self.stop_reason = (
+                "FULL_EXPECTED_STAGE_PLAN_ACCOUNTED"
+                if self.run_kind == "full-discovery"
+                else "REQUESTED_STAGE_BOUNDARY_REACHED"
+            )
+        except DiscoveryCancelled as exc:
             self.cancelled = True
+            self.operation_phase = "CANCELLED"
+            cleanup_diagnostics = tuple(getattr(exc, "cleanup_diagnostics", ()))
+            self.stop_reason = (
+                "OPERATOR_CANCELLATION_WITH_CLEANUP_FAILURE"
+                if cleanup_diagnostics else "OPERATOR_CANCELLATION_REQUESTED"
+            )
+            if cleanup_diagnostics:
+                self._error(
+                    "99", "connection_cleanup", "", "", "rollback_close",
+                    RuntimeError(" | ".join(cleanup_diagnostics)),
+                    "Cancellation completed with a connection cleanup limitation",
+                    "Cancellation retained; cleanup diagnostics recorded",
+                )
+            self.finished_utc = datetime.now(timezone.utc).isoformat()
             self.finalize()
             raise
         except Exception as exc:
             # A real attempted run remains auditable even when an early connection or
             # discovery stage fails.  Finalization writes only truthful partial state.
             self.failed = True
+            self.operation_phase = "FAILED"
+            cleanup_only = isinstance(exc, ConnectionCleanupError)
+            self.stop_reason = (
+                "CONNECTION_CLEANUP_FAILURE" if cleanup_only
+                else "STAGE_OR_CONNECTION_FAILURE"
+            )
+            self.finished_utc = datetime.now(timezone.utc).isoformat()
             if not any(item.get("status") == "FAILED" for item in self.status):
                 now = datetime.now(timezone.utc).isoformat()
-                self.status.append({"prompt": "03", "stage": "connection_setup", "status": "FAILED", "started_utc": now, "finished_utc": now})
-                self._error("03", "connection_setup", "", "", "connect", exc, "Live discovery did not start", "Run finalized as failed")
+                prompt = "99" if cleanup_only else "03"
+                stage = "connection_cleanup" if cleanup_only else "connection_setup"
+                query = "rollback_close" if cleanup_only else "connect"
+                impact = (
+                    "Discovery stages completed but connection cleanup failed"
+                    if cleanup_only else "Live discovery did not start"
+                )
+                self.status.append({"prompt": prompt, "stage": stage, "status": "FAILED", "started_utc": now, "finished_utc": now})
+                self._error(prompt, stage, "", "", query, exc, impact, "Run finalized as failed")
+            cleanup_diagnostics = tuple(getattr(exc, "cleanup_diagnostics", ()))
+            if cleanup_diagnostics and not cleanup_only:
+                self._error(
+                    "99", "connection_cleanup", "", "", "rollback_close",
+                    RuntimeError(" | ".join(cleanup_diagnostics)),
+                    "Connection cleanup encountered a secondary failure",
+                    "Primary discovery failure retained; cleanup diagnostics recorded",
+                )
             self.finalize()
             raise
+        self.finished_utc = datetime.now(timezone.utc).isoformat()
         self.finalize()
         return self.root
 
@@ -334,7 +420,9 @@ class SequentialRun(
             self.stage("20", "environment_evidence", self.prompt20_environment)
             self.stage("21", "final_code_review", self.prompt21_review)
         except _RequestedStageComplete:
-            pass
+            self.operation_phase = "SUCCESS"
+            self.stop_reason = "FULL_EXPECTED_STAGE_PLAN_ACCOUNTED"
+        self.finished_utc = datetime.now(timezone.utc).isoformat()
         self.finalize()
         return self.root
 
@@ -351,9 +439,10 @@ def run_all(
     cancel_requested: Callable[[], bool] | None = None,
 ) -> list[Path]:
     settings.validate_for_connection()
+    selected = settings.selected_databases(required=True)
     return [
         SequentialRun(settings, database, stop_after="21", progress_callback=progress_callback, cancel_requested=cancel_requested).run()
-        for database in settings.databases
+        for database in selected
     ]
 
 
@@ -361,4 +450,4 @@ def run_until(settings: Settings, prompt: str) -> list[Path]:
     settings.validate_for_connection()
     if prompt not in {f"{number:02d}" for number in range(2, 22)}:
         raise ValueError(f"Unsupported stop prompt: {prompt}")
-    return [SequentialRun(settings, database, stop_after=prompt).run() for database in settings.databases]
+    return [SequentialRun(settings, database, stop_after=prompt).run() for database in settings.selected_databases(required=True)]

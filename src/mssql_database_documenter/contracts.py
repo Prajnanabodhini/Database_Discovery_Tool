@@ -73,6 +73,7 @@ EXTRA_OUTPUTS: dict[str, str] = {
     "SAMPLE_INDEX.csv": "14_Samples",
     "LINKED_SERVER_CATALOGUE.csv": "15_Lineage",
     "run_summary.json": "00_Run_Metadata",
+    "EVIDENCE_AVAILABILITY.json": "00_Run_Metadata",
     "MSSQL_DOCUMENTATION_REPORT.html": "21_HTML_Report",
     "DATABASE_FILES.csv": "02_Server_Database",
     "FILEGROUP_CATALOGUE.csv": "02_Server_Database",
@@ -88,6 +89,8 @@ EXTRA_OUTPUTS: dict[str, str] = {
     "DATABASE_SCOPED_CONFIGURATIONS.csv": "02_Server_Database",
     "XML_SCHEMA_COLLECTIONS.csv": "05_Columns",
     "SECURITY_PRINCIPALS.csv": "02_Server_Database",
+    "EXTERNAL_TABLES.csv": "04_Tables",
+    "SECURITY_PREDICATES.csv": "04_Tables",
     "MSSQL_FEATURE_SUPPORT_OVERVIEW.csv": "02_Server_Database",
     "MSSQL_FEATURE_SUPPORT_OVERVIEW.md": "02_Server_Database",
 }
@@ -120,4 +123,5 @@ DISCOVERY_CAPABILITY_MATRIX: dict[str, tuple[str, ...]] = {
     "fulltext_change_features": ("FULLTEXT_CATALOGUES.csv", "FULLTEXT_INDEXES.csv", "CDC_STATUS.csv", "CHANGE_TRACKING_STATUS.csv"),
     "database_scoped_features": ("DATABASE_SCOPED_CONFIGURATIONS.csv", "XML_SCHEMA_COLLECTIONS.csv", "MSSQL_FEATURE_SUPPORT_OVERVIEW.csv", "MSSQL_FEATURE_SUPPORT_OVERVIEW.md"),
     "optional_security_metadata": ("SECURITY_PRINCIPALS.csv",),
+    "external_and_rls_read_safety": ("EXTERNAL_TABLES.csv", "SECURITY_PREDICATES.csv"),
 }

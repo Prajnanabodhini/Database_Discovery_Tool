@@ -8,11 +8,26 @@ from mssql_database_documenter.config import ConfigurationError, Settings
 
 
 class SettingsTests(unittest.TestCase):
-    def test_package_and_project_versions_are_one_v31_identity(self) -> None:
+    def test_package_and_project_versions_are_one_v312_identity(self) -> None:
         project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(__version__, "0.3.1")
+        self.assertEqual(__version__, "0.3.2")
         self.assertEqual(project["project"]["version"], __version__)
         self.assertEqual(importlib.metadata.version("mssql-database-documenter"), __version__)
+
+    def test_v312_docs_and_prompt_authority_do_not_reassert_historical_freeze(self) -> None:
+        root = Path(__file__).parents[1]
+        for relative in ("README.md", "OPERATOR_RUN_GUIDE.md"):
+            with self.subTest(path=relative):
+                text = (root / relative).read_text(encoding="utf-8")
+                self.assertIn("Current v3.1.2 remediation status", text)
+                self.assertIn("NOT READY TO FREEZE", text)
+                self.assertIn("`0.3.2`", text)
+                self.assertNotIn("Current v3.1.1", text)
+        authority = (root / "Prompts" / "README.md").read_text(encoding="utf-8")
+        self.assertIn("SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack", authority)
+        self.assertIn("ACTIVE / SEQUENTIAL EXECUTION IN PROGRESS", authority)
+        for relative in ("RUNTIME_OUTPUT_CONTRACT.md", "SAFETY_MODEL.md"):
+            self.assertIn("`0.3.2`", (root / relative).read_text(encoding="utf-8"))
 
     def test_v3_env_example_is_complete_parseable_and_non_secret(self) -> None:
         example = Path(__file__).parents[1] / ".env.example"

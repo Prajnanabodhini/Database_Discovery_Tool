@@ -17,7 +17,10 @@ from mssql_database_documenter.fullrun import (
 class FullRunCharacterizationTests(unittest.TestCase):
     def make_run(self, directory: str) -> SequentialRun:
         return SequentialRun(
-            Settings(output_root=Path(directory) / "output"),
+            Settings(
+                databases=("SchoolERP",),
+                output_root=Path(directory) / "output",
+            ),
             "SchoolERP",
         )
 

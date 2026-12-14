@@ -289,6 +289,7 @@ class SamplerTests(unittest.TestCase):
                 "columns": [
                     {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "column_name": "StudentId", "column_id": 1, "data_type": "int"},
                     {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "column_name": "StudNm", "column_id": 2, "data_type": "nvarchar"},
+                    {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "column_name": "RemoteComputed", "column_id": 3, "data_type": "int", "is_computed": True},
                     {"schema_name": "reporting", "object_name": "StudentView", "object_type": "VIEW", "column_name": "EmailAddress", "column_id": 1, "data_type": "nvarchar"},
                 ],
                 "table_sizes": [{"schema_name": "dbo", "object_name": "Student", "row_count": 50_000}],
@@ -304,7 +305,14 @@ class SamplerTests(unittest.TestCase):
                     "source_schema": "reporting", "source_object": "StudentView",
                     "target_schema": "dbo", "target_object": "Student",
                     "referenced_id": 42,
+                }, {
+                    "source_schema": "dbo", "source_object": "Student",
+                    "source_object_id": 42, "source_column_id": 3,
+                    "target_database": "OtherDb", "target_schema": "dbo",
+                    "target_object": "RemoteFunction",
                 }],
+                "tables": [{"schema_name": "dbo", "object_name": "Student", "object_id": 42}],
+                "external_tables": [], "security_predicates": [],
                 "static_references": [], "synonyms": [],
             }
 
@@ -321,6 +329,8 @@ class SamplerTests(unittest.TestCase):
             sql_statements = [call.args[0] for call in run.fetch_dynamic.call_args_list]
             self.assertTrue(any("[reporting].[StudentView]" in sql and "ORDER BY" not in sql for sql in sql_statements))
             self.assertTrue(any("[dbo].[Student]" in sql and "ORDER BY [StudentId]" in sql for sql in sql_statements))
+            self.assertTrue(all("SELECT TOP (2) *" not in sql for sql in sql_statements))
+            self.assertTrue(all("RemoteComputed" not in sql for sql in sql_statements))
 
             with run.artifact("SAMPLE_INDEX.csv").open("r", encoding="utf-8-sig", newline="") as handle:
                 index = {row["object_name"]: row for row in csv.DictReader(handle)}
@@ -357,6 +367,8 @@ class SamplerTests(unittest.TestCase):
                     "target_schema": "dbo", "target_object": "Student",
                     "referenced_id": 42,
                 }],
+                "tables": [{"schema_name": "dbo", "object_name": "Student", "object_id": 42}],
+                "external_tables": [], "security_predicates": [],
                 "static_references": [], "synonyms": [],
             }
             run.fetch_dynamic = MagicMock(side_effect=RuntimeError("HYT00 query timeout"))
@@ -396,6 +408,7 @@ class SamplerTests(unittest.TestCase):
                         "target_object": "Student", "referenced_id": "",
                     }],
                     "static_references": [], "synonyms": [],
+                    "tables": [], "external_tables": [], "security_predicates": [],
                     "table_sizes": [], "primary_keys": [], "indexes": [],
                     "extended_properties": [],
                 }

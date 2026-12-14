@@ -20,7 +20,15 @@ def write_run(output: Path, run_id: str, database: str = "School", mode: str = "
     metadata = root / "00_Run_Metadata"
     metadata.mkdir(parents=True)
     summary = {"run_id": run_id, "database": database, "server_alias": "[SANITIZED]", "timestamp_utc": "2026-01-01T00:00:00Z", "mode": mode, "status": "COMPLETED", "tool_version": "0.3.0", "sql_server_version": "16", "sample_rows": 0, "exact_row_counts": False, "completed_stage_count": 20, "warning_error_count": 0}
-    (metadata / "manifest.json").write_text(json.dumps({"run_id": run_id, "database": database, "configuration": {"discovery_mode": mode}, "stages": []}), encoding="utf-8")
+    lifecycle = {
+        "schema_version": "run-lifecycle-v1", "run_kind": "full-discovery",
+        "intended_operation": "full-discovery", "terminal_state": "COMPLETE",
+        "legacy_status": "COMPLETED", "operation_status": "SUCCESS",
+        "discovery_completeness": "COMPLETE", "completion_coverage": "20/20",
+        "failed_stage_ids": [], "completed_stage_count": 20,
+        "accounted_stage_count": 20, "expected_stage_count": 20,
+    }
+    (metadata / "manifest.json").write_text(json.dumps({"run_id": run_id, "database": database, "configuration": {"discovery_mode": mode}, "stages": [], "lifecycle": lifecycle}), encoding="utf-8")
     (metadata / "run_summary.json").write_text(json.dumps(summary), encoding="utf-8")
     table_path = root / "04_Tables" / "TABLE_CATALOGUE.csv"
     table_path.parent.mkdir()
@@ -187,6 +195,45 @@ class WebAppTests(unittest.TestCase):
             self.assertGreater(job.result["validated_query_count"], 0)
             self.assertFalse((Path(directory) / "output").exists())
 
+    def test_connection_cleanup_failure_marks_web_job_failed_and_redacted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            settings = Settings(
+                server="private-sql", databases=("School",),
+                trusted_connection=False, username="private-reader", password="top-secret",
+                output_root=base / "output", git_export_root=base / "git_export",
+                web_auto_open_browser=False,
+            )
+            app = create_app(settings=settings, testing=True)
+            client = app.test_client()
+            headers = {"X-CSRF-Token": self.csrf(client)}
+            cursor = MagicMock()
+            cursor.fetchone.return_value = ("School",)
+            connection = MagicMock()
+            connection.cursor.return_value = cursor
+            connection.rollback.side_effect = RuntimeError(
+                "PWD=top-secret private-reader private-sql"
+            )
+            driver = MagicMock()
+            driver.connect.return_value = connection
+
+            with patch.dict(sys.modules, {"pyodbc": driver}):
+                response = client.post(
+                    "/api/jobs/test-connection",
+                    json={"database": "School"}, headers=headers,
+                )
+                self.assertEqual(response.status_code, 202)
+                job = app.extensions["documenter_jobs"].wait(response.get_json()["id"])
+
+            self.assertEqual(job.status, "FAILED")
+            self.assertIn("connection cleanup failed", job.error.casefold())
+            for secret in ("top-secret", "private-reader", "private-sql"):
+                self.assertNotIn(secret, job.error)
+            connection.rollback.assert_called_once_with()
+            connection.close.assert_called_once_with()
+            driver.connect.assert_called_once()
+            self.assertFalse((base / "output").exists())
+
     def test_console_connection_check_creates_no_runtime_roots(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -264,7 +311,7 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(job.status, "COMPLETED")
             self.assertTrue((base / "git_export").is_dir())
             git_page = client.get("/browser?root=git_export")
-            self.assertIn(b"SANITIZED GIT EXPORT", git_page.data)
+            self.assertIn(b"PRIVACY-CONTROLLED GIT EXPORT", git_page.data)
             dashboard = client.get("/")
             self.assertIn(b"<strong>2</strong><span>recent indexed runs</span>", dashboard.data)
 
@@ -313,6 +360,8 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             payload = response.get_json()
             self.assertIn("category_metadata", payload)
+            self.assertIn("availability_evidence", payload["category_metadata"]["tables"])
+            self.assertIsInstance(payload["category_metadata"]["tables"]["availability"]["A"], bool)
             self.assertIn("does not infer cause", payload["semantic_note"])
             comparison_id = payload["id"]
             self.assertEqual(payload["summary"]["scope"], "GLOBAL_ALL_CATEGORY_ROWS")
@@ -323,8 +372,11 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(client.get(f"/api/compare/{comparison_id}?category=tables&schema=missing").get_json()["total"], 0)
             added = client.get(f"/api/compare/{comparison_id}?category=tables&status=ADDED").get_json()
             changed = client.get(f"/api/compare/{comparison_id}?category=tables&status=CHANGED_ONLY").get_json()
-            for filtered in (added, changed):
-                self.assertIn("timeline", {row["identity"].get("object_name") for row in filtered["rows"]})
+            self.assertNotIn("timeline", {row["identity"].get("object_name") for row in added["rows"]})
+            self.assertIn("timeline", {row["identity"].get("object_name") for row in changed["rows"]})
+            uncertain = client.get(f"/api/compare/{comparison_id}?category=tables&status=NOT_COMPARABLE").get_json()
+            self.assertIn("timeline", {row["identity"].get("object_name") for row in uncertain["rows"]})
+            for filtered in (added, changed, uncertain):
                 self.assertEqual(filtered["summary"]["scope"], "CATEGORY_FILTERED_ROWS")
                 self.assertEqual(filtered["summary"]["row_count"], filtered["total"])
                 self.assertEqual(filtered["total"], sum(filtered["summary"]["primary_status_counts"].values()))

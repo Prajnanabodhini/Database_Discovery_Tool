@@ -106,7 +106,8 @@ PROGRAMMABLE_QUERIES: tuple[QuerySpec, ...] = (
         "dependencies", "programmable", """
         SELECT CAST('[SANITIZED]' AS nvarchar(256)) AS source_server,
                DB_NAME() AS source_database, ss.name AS source_schema,
-               so.name AS source_object, so.type_desc AS source_type,
+               so.name AS source_object, so.object_id AS source_object_id,
+               so.type_desc AS source_type,
                sed.referencing_minor_id AS source_column_id,
                sed.referenced_server_name AS target_server,
                sed.referenced_database_name AS target_database,

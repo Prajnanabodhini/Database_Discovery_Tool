@@ -51,7 +51,7 @@
     const response = await fetch("/api/jobs/" + encodeURIComponent(action), {
       method: "POST",
       headers: {"Content-Type": "application/json", "X-CSRF-Token": token},
-      body: JSON.stringify({database})
+      body: JSON.stringify(database ? {database} : {})
     });
     const value = await response.json();
     if (!response.ok) {

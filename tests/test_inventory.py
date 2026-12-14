@@ -44,7 +44,7 @@ class InventoryTests(unittest.TestCase):
             _, run_directory = _new_run_directory(Path(temp_dir), "Database")
             created = {item.name for item in run_directory.iterdir() if item.is_dir()}
             self.assertEqual(created, set())
-            run = SequentialRun(Settings(output_root=Path(temp_dir) / "other"), "Database")
+            run = SequentialRun(Settings(output_root=Path(temp_dir) / "other", databases=("Database",)), "Database")
             run.prompt02_safety()
             created = {item.name for item in run.root.iterdir() if item.is_dir()}
             self.assertEqual(created, {"00_Run_Metadata"})

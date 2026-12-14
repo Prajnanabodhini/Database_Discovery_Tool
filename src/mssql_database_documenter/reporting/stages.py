@@ -13,6 +13,7 @@ from typing import Any, Iterable
 
 from .. import __version__
 from ..contracts import EXTRA_OUTPUTS, REQUIRED_OUTPUTS
+from ..comparison.availability import build_availability_document
 from ..evidence_safety import audit_run_evidence
 from ..inventory import safe_path_component
 from ..lineage.agent import SQL_AGENT_PIPELINE_HEADERS, SQL_AGENT_REFERENCE_HEADERS
@@ -34,10 +35,10 @@ class ReportingStagesMixin:
     """Object documentation, reports, control files, and manifests."""
 
     def _snapshot_integrity(self) -> None:
-        status_values = [str(item.get("status") or "") for item in self.status]
-        accounted = {"PASS", "SKIPPED_BY_MODE"}
-        failed_stage_count = sum(value == "FAILED" for value in status_values)
-        summary_status = "CANCELLED" if self.cancelled else "FAILED" if self.failed or "FAILED" in status_values else "COMPLETED_WITH_WARNINGS" if self.errors else "COMPLETED" if self.status and all(value in accounted for value in status_values) else "PARTIAL"
+        lifecycle = self.lifecycle_snapshot()
+        summary_status = str(lifecycle["legacy_status"])
+        failed_stage_count = len(lifecycle["failed_stage_ids"])
+        warning_count = max(0, len(self.errors) - failed_stage_count)
         server_rows = next((item.get("rows", []) for item in self.data.get("connection_capabilities", []) if item.get("query") == "server_capabilities"), [])
         run_summary = {
             "run_id": self.run_id, "database": self.database, "server_alias": self.settings.sanitized()["server"],
@@ -48,13 +49,36 @@ class ReportingStagesMixin:
             "mask_sensitive_data": self.settings.profile_mask_sensitive_data,
             "profile_settings": {"sample_rows": self.mode_policy.sample_row_limit, "include_sample_data": self.mode_policy.samples, "sample_tables": self.mode_policy.sample_tables, "sample_views": self.mode_policy.sample_views, "sample_large_tables": self.mode_policy.sample_large_tables, "mask_sensitive_data": self.settings.profile_mask_sensitive_data, "exact_row_counts": self.mode_policy.exact_counts, "exact_row_count_threshold": self.mode_policy.exact_count_ceiling, "large_table_threshold": self.mode_policy.profile_row_threshold},
             "resolved_mode_policy": self.mode_policy.as_dict(),
-            "completed_stage_count": sum(item.get("status") == "PASS" for item in self.status),
-            "completion_coverage": f"{sum(item.get('status') in accounted for item in self.status)}/{20}",
+            "lifecycle": lifecycle,
+            "run_kind": lifecycle["run_kind"],
+            "intended_operation": lifecycle["intended_operation"],
+            "terminal_state": lifecycle["terminal_state"],
+            "operation_status": lifecycle["operation_status"],
+            "discovery_completeness": lifecycle["discovery_completeness"],
+            "stop_reason": lifecycle["stop_reason"],
+            "completed_stage_count": lifecycle["completed_stage_count"],
+            "accounted_stage_count": lifecycle["accounted_stage_count"],
+            "expected_stage_count": lifecycle["expected_stage_count"],
+            "completion_coverage": lifecycle["completion_coverage"],
             "error_count": failed_stage_count,
-            "warning_count": max(0, len(self.errors) - failed_stage_count),
+            "warning_count": warning_count,
             "warning_error_count": len(self.errors), "file_count_before_manifest": sum(1 for path in self.root.rglob("*") if path.is_file()),
         }
         _json(self.artifact("run_summary.json"), run_summary)
+        _json(self.root / "00_Run_Metadata" / "RUN_LIFECYCLE.json", lifecycle)
+        identity_rows = next((item.get("rows", []) for item in self.data.get("connection_capabilities", []) if item.get("query") == "connection_identity"), [])
+        identity = identity_rows[0] if identity_rows else {}
+        visibility_sid = str(identity.get("visibility_scope_sha256") or "")
+        visibility_material = f"{identity.get('database_name') or self.database}|{visibility_sid}"
+        visibility_scope = hashlib.sha256(visibility_material.encode("utf-8")).hexdigest() if visibility_sid else "UNKNOWN"
+        _json(
+            self.artifact("EVIDENCE_AVAILABILITY.json"),
+            build_availability_document(
+                self.root, self.status, run_status=summary_status, errors=self.errors,
+                visibility_scope=visibility_scope,
+                disabled_categories=(() if self.settings.discover_sql_agent_jobs else ("sql_agent_jobs",)),
+            ),
+        )
         files_before = sorted(path.relative_to(self.root).as_posix() for path in self.root.rglob("*") if path.is_file())
         manifest_path = self.artifact("manifest.json"); checksum_path = self.artifact("checksums.sha256")
         package_names = ("pyodbc", "python-dotenv", "pytest", "pandas", "sqlparse", "networkx", "jinja2")
@@ -69,8 +93,17 @@ class ReportingStagesMixin:
             "python_version": platform.python_version(), "platform": platform.platform(), "packages": packages,
             "odbc_driver": self.settings.driver, "sql_server_capabilities": server_rows,
             "configuration": self.resolved_configuration(), "stages": self.status,
+            "lifecycle": lifecycle,
             "resolved_mode_policy": self.mode_policy.as_dict(),
-            "expected_stage_count": 20,
+            "run_kind": lifecycle["run_kind"],
+            "intended_operation": lifecycle["intended_operation"],
+            "status": summary_status,
+            "terminal_state": lifecycle["terminal_state"],
+            "operation_status": lifecycle["operation_status"],
+            "discovery_completeness": lifecycle["discovery_completeness"],
+            "stop_reason": lifecycle["stop_reason"],
+            "expected_stage_plan": lifecycle["expected_stage_plan"],
+            "expected_stage_count": lifecycle["expected_stage_count"],
             "warnings": [item["sanitized_message"] for item in self.errors], "errors": len(self.errors),
             "files": sorted(set(files_before + [manifest_path.relative_to(self.root).as_posix(), checksum_path.relative_to(self.root).as_posix()])),
             "git_export": [],  # Export is a separate explicit CLI/Web operation in v3.
@@ -82,8 +115,40 @@ class ReportingStagesMixin:
         checksum_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def finalize(self) -> None:
-        self._write_control_files(final=True)
-        self._snapshot_integrity()
+        try:
+            self._write_control_files(final=True)
+            self._snapshot_integrity()
+        except Exception as exc:
+            # If final publication of control evidence fails, a recoverable
+            # retry must downgrade the run rather than leave a green summary.
+            self.failed = True
+            self.operation_phase = "FAILED"
+            self.stop_reason = "FINALIZATION_FAILURE"
+            self.finished_utc = datetime.now(timezone.utc).isoformat()
+            if not any(item.get("stage") == "finalization" for item in self.status):
+                now = datetime.now(timezone.utc).isoformat()
+                self.status.append({
+                    "prompt": "99", "stage": "finalization", "status": "FAILED",
+                    "started_utc": now, "finished_utc": now,
+                })
+                self._error(
+                    "99", "finalization", "", "", "finalize", exc,
+                    "Run control evidence may be incomplete",
+                    "Recovery finalization attempted; operation remains failed",
+                )
+            try:
+                self._write_control_files(final=False)
+                self._snapshot_integrity()
+            except Exception:
+                # Preserve the original finalization failure. A persistently
+                # unwritable filesystem cannot be repaired in-place.
+                pass
+            raise
+        lifecycle = self.lifecycle_snapshot()
+        if self.operation_phase == "SUCCESS" and lifecycle["operation_status"] == "FAILED":
+            raise RuntimeError(
+                "Run lifecycle integrity failed: the requested stage plan was not accounted"
+            )
 
     def _write_control_files(self, *, final: bool) -> None:
         _csv(self.artifact("DISCOVERY_ERRORS.csv"), ERROR_COLUMNS, self.errors)
@@ -231,7 +296,7 @@ Git export is intentionally deferred until an explicit CLI/Web action. The expor
         }
         for name, folder in {**REQUIRED_OUTPUTS, **EXTRA_OUTPUTS}.items():
             path = self.root / folder / name
-            if path.exists() or name in {"manifest.json", "checksums.sha256", "STAGE_STATUS.json", "RUN_CONFIGURATION.json"}:
+            if path.exists() or name in {"manifest.json", "checksums.sha256", "STAGE_STATUS.json", "RUN_CONFIGURATION.json", "EVIDENCE_AVAILABILITY.json"}:
                 continue
             if name.endswith(".csv"): _csv(path, csv_headers.get(name, ("status", "explanation")), [])
             elif name.endswith(".json"): _json(path, {"status": "EMPTY_OR_NOT_APPLICABLE"})
@@ -374,7 +439,7 @@ Git export is intentionally deferred until an explicit CLI/Web action. The expor
             lines.extend(("", "## Constraints", "")); lines.extend(_md_table(constraints, ("constraint_name", "constraint_type", "column_name", "definition", "is_disabled", "is_not_trusted")))
             lines.extend(("", "## References", "")); lines.extend(_md_table(references, ("source_type", "target_database", "target_schema", "target_object", "operation", "evidence")))
             lines.extend(("", "## Referenced by", "")); lines.extend(_md_table(referenced_by, ("source_schema", "source_object", "source_type", "operation", "evidence")))
-            lines.extend(("", "## Column profiles", "")); lines.extend(_md_table(profiles, ("column_name", "total_rows", "null_count", "null_percent", "distinct_count", "distinct_percent", "minimum_value", "maximum_value", "profile_status")))
+            lines.extend(("", "## Column profiles", "")); lines.extend(_md_table(profiles, ("column_name", "total_rows", "null_count", "null_percent", "distinct_count", "distinct_percent", "minimum_value", "maximum_value", "extrema_status", "extrema_semantics", "profile_status")))
             sample_values = samples.get(key, [])[:5]
             lines.extend(("", "## Masked sample", "")); lines.extend(_md_table(sample_values, tuple(str(col["column_name"]) for col in table_columns)))
             lines.extend(("", "## Lineage", "")); lines.extend(_md_table(lineage, ("source_schema", "source_object", "source_column", "target_schema", "target_object", "target_column", "relationship", "lineage_type", "confidence")))
