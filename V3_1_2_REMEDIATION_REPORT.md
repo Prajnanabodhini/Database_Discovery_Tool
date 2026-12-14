@@ -367,10 +367,18 @@ Overall v3.1.2 freeze status remains **NOT READY TO FREEZE**.
 - Prerequisite: Prompt 12 / T06-T12 / G01-G06 passed locally and was accepted by the operator.
 - Repository: `Prajnanabodhini/Database_Discovery_Tool` (public; connected GitHub identity reports admin/maintain/push access).
 - Local branch: `v3.1.1-hardening`, upstream `origin/v3.1.1-hardening`.
-- Current committed HEAD: `3afe99bd8cc00b21b0b625c3ee735ba77f37f31c`, exactly `0` ahead / `0` behind its upstream.
-- Uncommitted candidate: 53 modified tracked files plus 39 untracked non-ignored files. One untracked file is local `.vscode/settings.json`; it is not proposed for the candidate checkpoint. The other intended paths are source, tests, current docs/reports, prompt authority, and the verified v3.1.2 prompt pack.
-- Git authorization: no separate authorization to stage, commit, or push the exact candidate was supplied for Prompt 13. No Git write was performed.
+- Parent HEAD: `3afe99bd8cc00b21b0b625c3ee735ba77f37f31c`.
+- Exact implementation candidate: `4b4245fe5c93d94d5e8f084f7ade72e1e7ac818b` (`fix: complete v3.1.2 remediation candidate`).
+- Git authorization: after the initial blocked finding, the operator explicitly authorized staging everything in the bounded candidate, committing, pushing the branch, and monitoring its exact-SHA Windows CI.
 - Live database authorization: none; no live action occurred.
+
+### Bounded checkpoint audit
+
+The authorized checkpoint staged exactly 91 intended files: 25 prompt-pack files, 36 source files, 21 test files, and nine current documentation/configuration entry points. The staged audit found zero unexpected paths and zero forbidden paths. It excluded local `.vscode/settings.json`, `.env`, ignored `output/`, ignored `git_export/`, runtime evidence, credentials, SQL Server database files, and build/cache artifacts.
+
+`git diff --cached --check` was clean outside three pre-existing Markdown hard-break spaces in the checksum-protected `00_START_HERE.md`; changing those bytes would have invalidated the prompt-pack manifest. The source/test/current-document subset passed `git diff --cached --check`. The final candidate contained 6,502 insertions and 368 deletions across the 91 files.
+
+The commit was pushed by fast-forward from `3afe99b` to `4b4245f` on `origin/v3.1.1-hardening`.
 
 ### Workflow review
 
@@ -387,37 +395,25 @@ The tracked `.github/workflows/test.yml` remains unchanged with SHA-256 `F3A1A2B
 
 No workflow weakening, skip, forced-green behavior, secret, or SQL connection was introduced.
 
-### GitHub evidence and stale-run adjudication
+### Exact-SHA GitHub evidence
 
-The connected GitHub API returned completed Actions run `34144254035`, workflow `Offline developer quality gate`, run number 8, conclusion `success`, for push commit `3afe99bd8cc00b21b0b625c3ee735ba77f37f31c`.
+The connected GitHub API returned completed Actions run `49288152054`, workflow `Offline developer quality gate`, run number 11, triggered by the candidate push. Its head SHA is exactly `4b4245fe5c93d94d5e8f084f7ade72e1e7ac818b`; status is `completed` and conclusion is `success`.
 
-That run proves only the old committed HEAD. It predates every uncommitted Prompt 03-13 candidate change and is therefore explicitly stale for this gate. It cannot satisfy T14 or T15. No exact candidate SHA exists yet, so there is no truthful run ID, job/step evidence, log, or conclusion to verify for the repaired candidate.
+Job `151648233327`, `Windows / Python 3.11 / offline`, completed successfully. Every reported step completed successfully: setup, checkout, Python setup, clean offline starting-state assertion, dependency installation, compile/import sanity, offline regression suite, post-suite runtime-evidence assertion, post steps, and job completion. The sanitized job log records `272 passed, 343 subtests passed in 7.65s`. No live database test ran and no runtime evidence root was created.
+
+The previously observed green run `34144254035` belonged to parent SHA `3afe99bd8cc00b21b0b625c3ee735ba77f37f31c` and was correctly rejected as stale before the authorized checkpoint. Only run `49288152054` is used to satisfy the implementation-candidate gate.
 
 ### Acceptance T13-T16
 
 | ID | Evidence | Status |
 |---|---|---|
-| T13 | Parent HEAD/branch/upstream and intended candidate scope are recorded, but no authorized candidate commit SHA exists. | BLOCKED |
-| T14 | No Windows/Python 3.11 workflow has run on an exact v3.1.2 candidate SHA. Run `34144254035` is green but stale. | BLOCKED |
-| T15 | Workflow definition and live-test exclusion are verified locally. Exact-run jobs, steps, clean-root result and sanitized logs cannot be verified until an authorized push triggers CI. | BLOCKED |
-| T16 | Stale CI was rejected and no unapproved Git write or live DB action occurred. | PASS |
-
-### Required owner-authorized checkpoint
-
-The bounded checkpoint should include the 91 intended files and exclude `.vscode/`, `.env`, ignored `output/`, ignored `git_export/`, local configuration, runtime evidence, credentials, database files, and build/cache artifacts. The safe owner action is:
-
-```powershell
-git add -- OPERATOR_RUN_GUIDE.md Prompts/README.md Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack README.md RUNTIME_OUTPUT_CONTRACT.md SAFETY_MODEL.md V3_1_2_REMEDIATION_REPORT.md V3_1_2_TEST_TRACEABILITY.md main.py pyproject.toml src tests
-git diff --cached --check
-git diff --cached --name-status
-git commit -m "fix: complete v3.1.2 remediation candidate"
-git push origin v3.1.1-hardening
-```
-
-Before committing, the staged set must be checked again for `.vscode`, `.env`, runtime roots, database artifacts, credentials, and unexpected paths. After pushing, Prompt 13 must wait for the exact head SHA's Windows workflow to reach completed/success, then inspect its job, required steps, clean-root assertion, and available sanitized logs. A subsequent code/test change invalidates that CI gate.
+| T13 | Parent, branch, upstream, bounded 91-file scope, exact candidate SHA, commit and push are recorded. | PASS |
+| T14 | Windows/Python 3.11 run `49288152054` completed successfully on exact SHA `4b4245fe5c93d94d5e8f084f7ade72e1e7ac818b`. | PASS |
+| T15 | Exact-run job, required steps, clean-root assertions and sanitized regression summary were inspected; all passed and live tests remained excluded. | PASS |
+| T16 | Stale CI was rejected; Git writes stayed within explicit authorization; no live DB action or unauthorized release/deployment action occurred. | PASS |
 
 ### Prompt 13 decision
 
-Prompt 13 / T13-T16: **BLOCKED** pending explicit owner authorization to create and push the bounded candidate checkpoint. GitHub connectivity exists, but no exact candidate commit or CI run exists. No live DB1/DB2 action is permitted while this gate is blocked.
+Prompt 13 / T13-T16: **PASS**. The exact implementation candidate is committed, pushed, and green on the required Windows/Python 3.11 offline workflow. This report update is documentation-only; it does not change the tested production or test tree.
 
 **STOP. Do not start Prompt 14.** Overall v3.1.2 freeze status remains **NOT READY TO FREEZE**.
