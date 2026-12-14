@@ -890,3 +890,69 @@ offline evidence only: the earlier exact-SHA CI and DB1/DB2 evidence remain
 invalidated for the corrected candidate and must be repeated in order. No live
 database, Git staging, commit, push, CI trigger, merge, tag, release or
 deployment occurred.
+
+## Prompt 13 corrective re-entry - Step 7 exact-candidate Windows CI
+
+Date: 2026-12-15. The operator authorized Step 7 after accepting the corrective
+Prompt 12 gate. This checkpoint supersedes the earlier Prompt 13 evidence for
+the implementation candidate while preserving its historical record.
+
+### Bounded corrective checkpoint
+
+- Parent: `a4e780dfc24d35a987d51102fc68441d5da73fcd`.
+- Exact corrective implementation candidate:
+  `0d146b04594262d22abd57ff4e50d802cd1233cf`
+  (`fix: correct SQL Server RLS catalogue contract`).
+- Branch/upstream: `v3.1.1-hardening` / `origin/v3.1.1-hardening`.
+- The index contained exactly seven reviewed paths: the RLS query, three
+  regression modules, remediation report, prompt README and external errata.
+  It contained 676 insertions and three deletions.
+- The staged-path comparison had zero scope mismatches, zero assigned-secret
+  pattern matches, zero SQL Server data/backup files and zero `.env`, runtime
+  evidence or export-root paths. `git diff --cached --check` passed.
+- Unrelated `.vscode/settings.json`, ignored private `.env`, `output/`,
+  `git_export/`, caches and local runtime evidence were excluded.
+- Push was a fast-forward from `a4e780d` to `0d146b0` on the existing branch.
+  No merge, tag, release, deployment or history rewrite occurred.
+
+The tracked workflow remained byte-identical with SHA-256
+`F3A1A2B1511F659FD3B7DAFF14A6823ED91E88A2CFCFA48E8E830C8954A8F789`.
+It retained Windows/Python 3.11, a clean-start runtime-root assertion,
+dependency installation, compile/import sanity, the explicit `not live`
+pytest selector and the post-suite no-runtime-evidence assertion.
+
+### Exact-SHA GitHub Actions evidence
+
+GitHub Actions run `49404348146`, workflow `Offline developer quality gate`,
+run number 13, was triggered by the push. Its head SHA is exactly
+`0d146b04594262d22abd57ff4e50d802cd1233cf`; status is `completed` and
+conclusion is `success`.
+
+Job `152062384005`, `Windows / Python 3.11 / offline`, completed successfully.
+Every reported step passed: job setup, checkout, Python setup, clean offline
+starting-state assertion, project/test dependency installation, compile/import
+sanity, offline regression suite, post-suite no-runtime-evidence assertion and
+post-job cleanup.
+
+The decoded 339-line job log confirms the command
+`python -m pytest -q -p no:cacheprovider -m "not live" tests` and reports
+`276 passed, 357 subtests passed in 4.61s`. The two Windows symlink tests that
+were privilege-skipped locally ran in CI, explaining the local
+`274 passed, 2 skipped` versus CI `276 passed`; the subtest count is identical.
+No live test, database credential, SQL connection or runtime evidence creation
+was used by the workflow.
+
+### Corrective acceptance T13-T16
+
+| ID | Evidence | Status |
+|---|---|---|
+| T13 | Exact seven-file scope, parent, branch/upstream, candidate commit `0d146b0` and fast-forward push are recorded. | PASS |
+| T14 | Windows/Python 3.11 run `49404348146` completed successfully on exact SHA `0d146b04594262d22abd57ff4e50d802cd1233cf`. | PASS |
+| T15 | Job `152062384005`, all required steps, explicit live-test exclusion, clean-root assertions and actual `276/357` log result were verified. | PASS |
+| T16 | Stale earlier CI was not reused; the current exact-SHA gate passed before any DB1/DB2 rerun, and Git writes stayed within the authorized branch scope. | PASS |
+
+Step 7 / Prompt 13 corrective gate: **PASS**. This report addition is
+documentation-only and does not alter the green candidate's production or test
+tree. The earlier DB1/DB2 evidence remains invalidated until those gates are
+separately repeated. No live database, merge, tag, release or deployment
+occurred.
