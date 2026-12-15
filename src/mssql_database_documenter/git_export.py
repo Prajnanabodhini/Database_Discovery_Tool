@@ -52,6 +52,7 @@ DATE_PROFILE_TYPES = frozenset({
 BINARY_PROFILE_TYPES = frozenset({"binary", "image", "rowversion", "timestamp", "varbinary"})
 VALID_SAMPLE_CATEGORIES = frozenset({*SENSITIVE_CATEGORIES, "Unknown", "Non-sensitive"})
 MASK_TOKEN_LIKE = re.compile(r"^\[(?:MASKED|PUBMASK):[0-9a-f]{16}\]$|^\[(?:REDACTED|BINARY_REDACTED)\]$")
+EMPTY_MODE_PLACEHOLDER_FIELDS = ("status", "explanation")
 
 
 def _contained(root: Path, candidate: Path) -> bool:
@@ -59,6 +60,16 @@ def _contained(root: Path, candidate: Path) -> bool:
         candidate.resolve().relative_to(root.resolve())
         return True
     except ValueError:
+        return False
+
+
+def _is_empty_mode_placeholder(path: Path) -> bool:
+    """Recognize only the exact header-only placeholder emitted for skipped stages."""
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            return tuple(reader.fieldnames or ()) == EMPTY_MODE_PLACEHOLDER_FIELDS and next(reader, None) is None
+    except (OSError, csv.Error, UnicodeError):
         return False
 
 
@@ -555,6 +566,12 @@ def create_git_export(
                     "reason": "NOT_IN_POSITIVE_PUBLICATION_CONTRACT",
                 })
                 continue
+            if _is_empty_mode_placeholder(source):
+                artifact_omissions.append({
+                    "path": relative_text,
+                    "reason": "EMPTY_MODE_PLACEHOLDER_OMITTED_BY_CONTRACT",
+                })
+                continue
             destination = staged_root / relative
             try:
                 _, _, dropped_fields = project_csv(source, destination, columns)
@@ -610,13 +627,22 @@ def create_git_export(
                 git_export_root,
                 ("MSSQL", database, f"run_{run_id}"),
             )
-            temporary_parent = Path(tempfile.mkdtemp(prefix=".publishing-", dir=target.parent))
-            partial_target = temporary_parent / "run"
+            # A directory created below tempfile.mkdtemp can retain its
+            # restrictive Windows ACL after rename, making an otherwise valid
+            # export unreadable to the next process.  Create the unique partial
+            # as a normal sibling so it inherits the destination ACL, then keep
+            # the same fail-closed copy-and-rename publication boundary.
+            partial_leaf = f".{target.name}.partial-{secrets.token_hex(8)}"
+            partial_target = new_contained_path(
+                git_export_root,
+                ("MSSQL", database, partial_leaf),
+            )
+            partial_target.mkdir(exist_ok=False)
             try:
-                shutil.copytree(staged_root, partial_target)
+                shutil.copytree(staged_root, partial_target, dirs_exist_ok=True)
                 partial_target.replace(target)
             finally:
-                shutil.rmtree(temporary_parent, ignore_errors=True)
+                shutil.rmtree(partial_target, ignore_errors=True)
             ensure_contained_directory(
                 git_export_root,
                 ("MSSQL", database, f"run_{run_id}"),

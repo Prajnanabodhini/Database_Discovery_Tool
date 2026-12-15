@@ -956,3 +956,890 @@ documentation-only and does not alter the green candidate's production or test
 tree. The earlier DB1/DB2 evidence remains invalidated until those gates are
 separately repeated. No live database, merge, tag, release or deployment
 occurred.
+
+## Prompt 14 corrective re-entry - Step 8 authorized DB1 validation
+
+Date: 2026-12-15. The operator explicitly started Step 8 after the corrected
+Prompt 13 gate passed. That authorization was applied to the previously defined
+bounded DB1 contract: the first exact configured target, the established
+dedicated least-privilege reader and current safe window, unchanged limits and
+timeouts, private local evidence, and `metadata` plus `metadata+logic` only.
+Safe-profile, full-readonly, DB2, Git export, publication, permission changes
+and threshold increases were not authorized or attempted.
+
+### Preflight and identity gate
+
+- Branch head was documentation-only SHA
+  `7e9c7c402a532f2558eee65a890d0ba7a42e1b5c`; its production/test tree had
+  zero differences from exact green implementation candidate
+  `0d146b04594262d22abd57ff4e50d802cd1233cf`.
+- The local allowlist contained two targets. Only the first exact entry was
+  selected internally and reported as `DB1`; selected-target count was one.
+  Output and Git-export roots resolved separately, masking remained enabled,
+  timeout was 60 seconds, configured sample limit was 50, profile threshold was
+  1,000,000 and exact-count threshold was 100,000. Both authorized modes
+  resolved to `permits_data_scans=false`. Workspace-drive free space exceeded
+  900 GB.
+- DB1-scoped dry-run passed with 37 registered statements, zero unsafe
+  statements and `connection_attempted=false`.
+- One authorized connection lifecycle ran only the three fixed
+  identity/capability queries. The returned database matched the selected first
+  target; server and login were sanitized, visibility scope was hashed, and
+  rollback/close protections applied. No target name, server, login or
+  credential was emitted into this report.
+
+### Metadata run and audit
+
+Private alias `DB1-METADATA-CORRECTIVE` completed as `COMPLETE` / `SUCCESS`
+with `COMPLETE` discovery and 20/20 stage coverage. Fourteen stages passed and
+six non-metadata stages were correctly `SKIPPED_BY_MODE`; no stage failed,
+duplicated or went missing.
+
+The independent audit verified all 162 checksum entries with zero missing or
+mismatched files. There were zero warnings and zero discovery errors. The
+corrected `security_predicates` query executed successfully and recorded
+`ABSENT` with zero visible rows, replacing the earlier false SQL error and
+unsupported-coverage result. `COLUMN_PROFILE.csv`, `SAMPLE_INDEX.csv` and
+`LOW_CARDINALITY_VALUES.csv` contained zero data rows, and the resolved mode
+policy prohibited data scans.
+
+### Metadata+logic run and audit
+
+Private alias `DB1-LOGIC-CORRECTIVE` completed as `COMPLETE` / `SUCCESS` with
+`COMPLETE` discovery and 20/20 stage coverage. Seventeen stages passed and the
+three data/profile stages were correctly `SKIPPED_BY_MODE`; warning and error
+counts were zero.
+
+The independent audit verified all 989 checksum entries. Static evidence
+contained 822 available definition rows and 2,545 dependency rows, including
+834 unresolved, seven ambiguous and 23 caller-dependent references retained
+truthfully rather than guessed. It documented 114 cross-database/server
+references statically with every `queried_external_system` value false. SQL
+Agent evidence contained three catalogue rows and four sanitized static step
+references; no raw command field persisted and no job, step, procedure or
+function was invoked. The RLS catalogue again recorded `ABSENT` without error.
+All three user-data artifacts remained empty and the resolved policy prohibited
+data scans.
+
+The live run itself completed before the first post-run audit attempt failed:
+Python's default CSV parser rejected one large sanitized definition above its
+131,072-byte field limit. This was an offline audit-harness limitation after
+the connection closed, not a discovery or database failure. The database run
+was not repeated. Raising the local parser limit and auditing the completed
+container in place produced the successful results above.
+
+### Privacy, integrity and residual coverage
+
+The two private run containers contained 163 and 990 files. Their generated
+masking-safety audits both reported `PASS`: all 12 checks true, zero violations,
+806 classified columns, 145 sensitive columns and zero sensitive values
+inspected. Aggregate fingerprints were recorded locally for later DB1
+preservation checks; raw hashes, paths, object identities and evidence content
+were not published. Runtime roots remained ignored and private. The tracked
+tree remained synchronized with upstream except for this local sanitized report
+update and the pre-existing excluded `.vscode/` directory.
+
+No enabled RLS policy was present, so the enabled-policy denial branch was not
+exercised live; its corrected catalogue contract and fail-closed behavior are
+covered by the Step 4-6 synthetic tests. External, unresolved, ambiguous and
+caller-dependent references were documented statically but not traversed.
+Native extrema, profiling, sampling, relationship validation, export and
+full-readonly branches were outside this authorization.
+
+### Corrective acceptance V01-V06
+
+| ID | Evidence | Status |
+|---|---|---|
+| V01 | Current Step 8 authorization was bounded to the exact first configured DB1 target, established least-privilege reader/window, unchanged limits, private evidence and two non-scanning modes. | PASS |
+| V02 | DB1 dry-run, identity/capability gate and metadata run passed; 20/20 coverage, 162 checksums, zero warnings/errors and corrected RLS `ABSENT` evidence were verified. | PASS |
+| V03 | DB1 metadata+logic passed with 20/20 coverage, 989 checksums, static definition/dependency/SQL Agent evidence, zero user-data scans, zero external queries and zero discovered-code invocation. | PASS |
+| V04 | Safe-profile was outside the current authorization and was not attempted, as permitted by Prompt 14. | NOT APPLICABLE |
+| V05 | Both manifests, lifecycles, checksums, availability, errors and masking-safety audits passed with source/runtime separation preserved. | PASS |
+| V06 | Absent live enabled-RLS/profile branches and unresolved/ambiguous/static external references are disclosed; DB2 and full-readonly were not attempted. | PASS |
+
+Step 8 / Prompt 14 corrective gate: **PASS WITH DISCLOSED UNEXERCISED
+BRANCHES**. Exactly three DB1 connection lifecycles occurred: fixed
+identity/capability, metadata, and metadata+logic. No DB2 connection, mutation,
+user-data scan, external-system query, discovered-code execution, export,
+publication, Git staging, commit or push occurred.
+
+## Prompt 15 corrective re-entry - Step 9 authorized DB2 validation
+
+Date: 2026-12-15. The operator independently authorized Step 9 after the
+corrective DB1 gate passed. The authorization was applied only to the second
+exact configured target under the established dedicated least-privilege reader
+and safe window, unchanged limits/timeouts, private local evidence, and
+`metadata` plus `metadata+logic`. DB1 connections, safe-profile, full-readonly,
+Git export, publication, permission changes and threshold increases remained
+outside scope.
+
+### Independent DB2 preflight and identity gate
+
+- The local allowlist contained two targets and only its second exact entry was
+  selected internally as `DB2`; selected-target count was one. Production/test
+  files still had zero difference from green implementation SHA
+  `0d146b04594262d22abd57ff4e50d802cd1233cf`.
+- Output/export roots remained isolated, masking enabled, query timeout 60
+  seconds, sample limit 50, profile threshold 1,000,000 and exact-count
+  threshold 100,000. Both authorized modes resolved to
+  `permits_data_scans=false`.
+- Before any DB2 activity, the two corrective DB1 containers were fingerprinted
+  across all relative paths and file contents: 163 metadata files and 990
+  metadata+logic files.
+- DB2-scoped dry-run passed with all 37 statements safe, selected-target count
+  one and `connection_attempted=false`.
+- One authorized connection lifecycle ran only the three fixed
+  identity/capability queries. The returned database matched the selected
+  second target; server and login were sanitized, visibility scope was hashed,
+  and rollback/close protections applied. No identity or credential is
+  included here.
+
+### Metadata run and audit
+
+Private alias `DB2-METADATA-CORRECTIVE` completed as `COMPLETE` / `SUCCESS`
+with `COMPLETE` discovery and 20/20 coverage. Fourteen stages passed and six
+were correctly `SKIPPED_BY_MODE`; warning and error counts were zero.
+
+All 273 checksum entries verified with zero missing or mismatched files. The
+corrected `security_predicates` query executed successfully and recorded
+`ABSENT` with zero visible rows and zero query errors. Column profile, sample
+index and low-cardinality artifacts contained zero data rows. No user-data scan
+or external query occurred.
+
+### Metadata+logic run and audit
+
+Private alias `DB2-LOGIC-CORRECTIVE` completed as `COMPLETE` / `SUCCESS` with
+20/20 coverage. Seventeen stages passed and the three data/profile stages were
+correctly skipped; warnings and errors were zero. All 1,105 checksum entries
+verified.
+
+Static evidence contained 827 definition rows and 2,495 dependency rows,
+including 260 unresolved, 12 ambiguous and 24 caller-dependent references
+retained truthfully. It documented 114 external references with every
+`queried_external_system` value false. SQL Agent evidence contained three
+catalogue rows and four sanitized static references; no raw command field
+persisted and no job, step, procedure or function was invoked. The RLS
+catalogue again recorded `ABSENT` without error, all user-data artifacts were
+empty, and the mode prohibited scans.
+
+### Independent privacy and DB1-preservation audit
+
+The private DB2 metadata and logic containers contained 274 and 1,106 files.
+Their generated masking-safety audits both reported `PASS`, with every check
+true and zero violations. They recorded 2,089 classified columns, 275 sensitive
+columns and zero sensitive values inspected because profiling/sampling was not
+enabled. Runtime evidence remains ignored and private.
+
+After all DB2 activity, both corrective DB1 container file counts and aggregate
+content fingerprints were exactly unchanged. No DB1 connection, shared run
+path, stale metadata reuse or cross-database SQL join occurred. This was a
+summary-level structural review only, not an actual comparison/export smoke.
+
+No enabled RLS policy was visible on DB2, so enabled-policy denial was not
+exercised live; the permanent synthetic regressions remain its evidence.
+External/unresolved/ambiguous references were documented statically but never
+traversed. Safe-profile, native extrema, sampling, relationship validation,
+export, full-readonly and Prompt 16 comparison/regeneration remained outside
+scope.
+
+### Corrective acceptance V07-V10
+
+| ID | Evidence | Status |
+|---|---|---|
+| V07 | Step 9 independently authorized the exact second configured target under the established least-privilege/window/limits/private-evidence contract; identity matched DB2. | PASS |
+| V08 | DB2 dry-run, metadata and metadata+logic completed in order with 20/20 coverage, 273 and 1,105 verified checksums, zero warnings/errors and corrected RLS `ABSENT` evidence. | PASS |
+| V09 | Manifests, lifecycle, checksums, availability, static dependency/external/SQL Agent evidence and both privacy audits passed with zero user-data scan, external query or discovered-code invocation. | PASS |
+| V10 | Both corrective DB1 containers remained byte-for-byte aggregate-fingerprint equivalent; no DB1 connection or cross-target contamination occurred. | PASS |
+
+Step 9 / Prompt 15 corrective gate: **PASS WITH DISCLOSED UNEXERCISED
+BRANCHES**. Exactly three DB2 connection lifecycles occurred: fixed
+identity/capability, metadata, and metadata+logic. No DB1 connection, database
+mutation, user-data scan, external-system query, export, publication, Git
+staging, commit or push occurred.
+
+## Prompt 16 corrective execution - Step 10 offline publication smoke
+
+Date: 2026-12-15. Step 10 was authorized after the corrective DB1 and DB2
+gates passed. The operation was bounded to approved private local evidence,
+used sanitized aliases in this report, and hard-blocked both `pyodbc.connect`
+and socket connection boundaries. No MSSQL or external-network connection was
+attempted. Runtime derivatives remained ignored and local; no publication,
+Git staging, commit or push was authorized or performed.
+
+### Synthetic adversarial pre-gate
+
+The Prompt 16-focused offline suite passed: 60 tests and 69 subtests across
+Git-export policy, independent evidence safety, report regeneration,
+two/three-run comparison and Web comparison behavior. This exercised all four
+`exclude`/`masked_only` by `mask_unknown_text`/`aggregate_only` policy
+combinations with synthetic canaries, raw-policy rejection, independent
+tampered-derivative rejection, three-run added/removed/changed/reverted and
+uncertain interval semantics, status filters, pagination, static HTML and
+machine-readable CSV/JSON output.
+
+### Approved real-evidence preflight
+
+DB1 and DB2 each had two completed chronological `metadata` runs and two
+completed chronological `metadata+logic` runs. That was sufficient for real
+same-database two-run comparison after publication acceptance, but not for a
+real three-run comparison within any compatible database/mode series. Six
+selected source containers were fingerprinted before the smoke. The corrected
+logic containers independently passed their canonical evidence-safety audits.
+
+### Section A fail-closed result
+
+The first mandatory real operation was the default local export
+(`sample_policy=exclude`, `profile_value_policy=mask_unknown_text`). It failed
+closed while staging DB1 and before any target was published. The canonical
+`13_Data_Profiling/COLUMN_PROFILE.csv` is a truthful skipped-by-mode
+placeholder with headers `status,explanation`; neither header belongs to the
+43-field positive publication contract for that artifact. `project_csv`
+therefore reported no recognized columns, and `create_git_export` rejected the
+contracted representation instead of copying unknown fields.
+
+A read-only check confirmed the corrected DB2 logic run has the same exact
+placeholder schema and zero recognized contracted fields, so the issue is
+deterministic and cross-target rather than data-specific. The pre/post source
+tree SHA-256 values remained equal (`DB1`:
+`46f4b8a4b868aa94e848aa41eccec5b59457b147e6e8ba2301139c38defef1e7`;
+`DB2`: `c5852559210a95d2e632de9002ab9a2e8e521c809ef447bad21c9865c9979f21`).
+There were zero Prompt 16 published files, zero partial/publishing targets and
+no source mutation.
+
+Because the default approved real export failed, real `aggregate_only` export
+was not attempted, and the mandatory sequence stopped before sections B-D.
+Synthetic `masked_only` coverage is not substituted for real authorization or
+real evidence. Offline regeneration and real comparison were not run after the
+section A failure. The real three-run gate would additionally remain blocked:
+each compatible DB/mode history contains only two completed runs; the passing
+synthetic three-run matrix is not real-evidence proof.
+
+### Corrective acceptance V11-V17
+
+| ID | Evidence | Status |
+|---|---|---|
+| V11 | Approved DB1/DB2 export preflight passed, but the first real default export rejected the mode-placeholder schema before publication. | **FAIL / BLOCKED** |
+| V12 | Synthetic four-policy matrix, canaries, raw-policy rejection and independent tamper rejection all passed. | PASS (synthetic only) |
+| V13 | Real offline regeneration was not started because mandatory section A failed. | NOT RUN |
+| V14 | Real compatible two-run comparison/export was not started because mandatory section A failed. | NOT RUN |
+| V15 | No compatible real three-run series exists (two completed runs per DB/mode); synthetic interval/status coverage passed but is not substituted. | BLOCKED |
+| V16 | Synthetic mixed-mode/partial/filter/export coverage passed; real mixed-mode smoke was not started after the section A stop. | PARTIAL / BLOCKED |
+| V17 | Zero database/network connections, equal source hashes, zero published/partial files and no runtime-evidence Git operation. | PASS |
+
+Step 10 / Prompt 16 gate: **BLOCKED FAIL-CLOSED AT SECTION A**. Preserve the
+exact candidate and source evidence. A bounded code correction must teach the
+publication boundary to handle the exact documented skipped-by-mode
+placeholder conservatively (for example, omit it with an explicit truthful
+reason or emit an independently verifiable contracted representation), with a
+real-fixture regression. Then rerun Prompt 16 from section A. Do not start the
+next step on this candidate.
+
+### Authorized bounded correction and final Prompt 16 restart - supersedes the Section A stop above
+
+The owner authorized a bounded export-boundary correction, regression tests
+and a restart of Step 10. Two real-evidence defects were corrected without
+weakening the positive publication contract:
+
+1. Only the exact header-only `status,explanation` placeholder emitted for a
+   skipped profile/sample stage is omitted, with the explicit policy reason
+   `EMPTY_MODE_PLACEHOLDER_OMITTED_BY_CONTRACT`. A nonempty lookalike still
+   fails closed as an invalid contracted CSV.
+2. Windows publication promotion no longer creates the final directory below
+   `tempfile.mkdtemp`. That directory retained a restrictive ACL after rename
+   and became unreadable to the next process. The audited tree is now copied
+   into a unique validated sibling partial directory created normally beneath
+   the destination parent, then atomically renamed. Containment, collision
+   refusal and partial cleanup remain enforced.
+
+The real-shape regression exercised both profile policies, verified all four
+placeholder omissions and source immutability, rejected a nonempty placeholder
+and independently audited the derivative. A subprocess regression then proved
+the final manifest and publication tree remained readable and auditable after
+the creating interpreter exited. Focused export/safety/containment coverage
+passed 33 tests and 13 subtests. The exact final candidate passed the complete
+offline suite: **277 passed, 2 skipped and 359 subtests passed**.
+
+#### Final Section A - approved DB1/DB2 local exports
+
+Four isolated real derivatives passed: DB1 and DB2 under the default
+`exclude + mask_unknown_text` policy and DB1 and DB2 under
+`exclude + aggregate_only`. Each derivative contained 14 files, recorded four
+truthful placeholder omissions, passed all 12 independent audit checks with
+zero violations, excluded raw sample payloads and retained the mandatory human
+review marker. Source-tree hashes were equal before and after each operation.
+
+A separate process then reopened all four destinations after the creator had
+exited. All 56 files remained readable, every checksum/policy audit passed and
+no partial directory remained. These are local ignored publication derivatives
+only; they were not uploaded, staged or committed and are not approved for
+sharing without human review. Synthetic `masked_only` coverage remains the
+authorized evidence for that policy; it was not applied to the real runs.
+
+#### Final Section B - offline regeneration
+
+Three new versioned regenerations passed on the exact final candidate: DB1
+twice and DB2 once. Each contained four files and three verified checksum
+entries. The manifests recorded `database_connection_attempted=false` and
+`canonical_source_mutated=false`; source inventories contained 990 DB1 files
+and 1,106 DB2 files. The second DB1 regeneration did not alter the first. Both
+canonical source hashes remained unchanged, and the reports truthfully carried
+the canonical discovery-coverage narrative without claiming refreshed or
+filled-in database evidence.
+
+#### Final Section C - real two-run and mixed-mode comparison
+
+Compatible same-database `metadata+logic` history comparisons passed with 46
+categories each. DB1 produced 11,886 rows: 4 `CHANGED`, 1 `REMOVED`, 3,879
+`UNCHANGED` and 8,002 `NOT_COMPARABLE`; 1,135 rows carried numeric evidence and
+822 definition records were compared. DB2 produced 15,494 rows: 4 `CHANGED`,
+1 `REMOVED`, 7,285 `UNCHANGED` and 8,204 `NOT_COMPARABLE`; 2,866 rows carried
+numeric evidence and 827 definition records were compared. Definitions were
+unchanged in both histories, so zero empty or fabricated definition-diff blocks
+were emitted; the permanent synthetic changed-definition regression verifies
+actual unified-diff behavior.
+
+The DB1 metadata-versus-metadata+logic comparison produced 11,884 rows, one
+explicit mode warning and zero false `ADDED`/`REMOVED` events in programmable
+categories. Every in-memory comparison created no output until explicit
+export. Static HTML contained no scripts, and JSON/CSV category and row totals
+matched exactly. Status filtering and pagination reconciled to full filtered
+totals. All six selected real source containers retained their hashes.
+
+#### Final Section D - three-run availability
+
+The dedicated synthetic three-run tests passed all six selected timeline,
+numeric delta, definition diff, added/removed/changed/reverted, uncertain
+interval, filter, pagination and static export cases; they are also included in
+the final full-suite result above. Real inventory remains two completed
+`metadata` and two completed `metadata+logic` runs for each of DB1 and DB2.
+No database/mode series therefore has the three chronologically meaningful
+approved runs required by Prompt 16. Synthetic evidence is not substituted for
+that real gate.
+
+#### Final corrective acceptance V11-V17
+
+| ID | Evidence | Status |
+|---|---|---|
+| V11 | Four durable approved real DB1/DB2 derivatives passed exact policy markers, checksums, full independent audit, separate-process persistence and source-integrity verification. | PASS |
+| V12 | All four synthetic policy combinations, canaries, raw-policy rejection, nonempty-placeholder rejection and independent tamper rejection passed. | PASS |
+| V13 | Three versioned offline regenerations passed with independent checksums, no overwrite, truthful canonical limitations and unchanged sources. | PASS |
+| V14 | Real compatible DB1/DB2 two-run comparisons passed identity/mode/availability/totals/status/delta/definition and explicit HTML/CSV/JSON export checks. | PASS |
+| V15 | Synthetic three-run interval/filter/export matrix passed, but every compatible real DB/mode series has only two completed runs. | **BLOCKED - REAL EVIDENCE UNAVAILABLE** |
+| V16 | Real mixed-mode comparison emitted its warning, produced zero false added/removed events and exported parseable matching HTML/CSV/JSON evidence. | PASS |
+| V17 | All final operations recorded zero SQL/network connection attempts, equal pre/post source hashes, no source overwrite and no publication/Git operation. | PASS |
+
+Final Step 10 / Prompt 16 gate: **BLOCKED ONLY ON V15 REAL THREE-RUN
+AVAILABILITY**. Sections A-C and all mandatory synthetic adversarial cases pass
+on the exact final candidate. No MSSQL connection, external query, upload,
+staging, commit or push occurred. Do not start the next step unless the owner
+accepts this evidence-availability block under the master contract or later
+authorizes creation of a third compatible real run through the separate live
+database workflow.
+
+### Owner acceptance of the V15 evidence-availability limitation
+
+Date: 2026-12-15. The owner explicitly accepted the disclosed V15 residual
+limitation and authorized the documentation needed to disposition it. This is
+acceptance of the current evidence gap and its operational consequences; it is
+not authorization to connect to DB1 or DB2, create another discovery run,
+publish evidence, stage files, commit, push, merge, tag or release.
+
+The accepted facts are:
+
+- DB1 has two completed `metadata` runs and two completed
+  `metadata+logic` runs.
+- DB2 has two completed `metadata` runs and two completed
+  `metadata+logic` runs.
+- No database/mode series therefore contains three chronologically meaningful,
+  compatible approved real runs.
+- The mandatory synthetic three-run matrix passed timeline, interval, status
+  filter, pagination, numeric-delta, definition-diff and static export checks,
+  but synthetic evidence is not represented as real V15 validation.
+- Sections A-C and V11-V14/V16-V17 remain passed on the exact final code
+  candidate, with zero SQL/network connections and unchanged source evidence.
+
+The master contract cannot truthfully convert this acceptance into a V15
+`PASS`: `ACCEPTANCE_MATRIX.md` defines V15 as a real three-run comparison;
+Prompt 16 requires the real smoke to remain `BLOCKED` until approved evidence
+exists; and the final freeze checklist states that any mandatory blocked gate
+prevents freeze. Accordingly, the authoritative disposition is:
+
+| Item | Owner disposition | Contract status |
+|---|---|---|
+| V15 residual risk and current evidence unavailability | **ACCEPTED AND ACKNOWLEDGED** | **BLOCKED - REAL EVIDENCE UNAVAILABLE** |
+| Prompt 16 Sections A-C plus mandatory synthetic cases | Accepted | PASS |
+| Prompt 16 overall mandatory gate | Accepted as a truthful limitation, not waived | **BLOCKED ON V15** |
+| v3.1.2 freeze readiness | Owner understands the consequence | **NOT READY TO FREEZE** |
+
+The minimum evidence needed to close V15 is one separately authorized third
+compatible run in an existing same-database/same-mode history, using the same
+least-privilege identity, visibility scope, bounded configuration and private
+evidence controls, followed by the offline A-B/B-C/A-C comparison and all
+interval/status/export/source-integrity checks. That future live run requires
+its own explicit target, mode, safe-window and evidence-handling authorization;
+none is inferred here.
+
+V15 owner-acceptance disposition: **RESIDUAL LIMITATION ACCEPTED; MANDATORY
+GATE REMAINS BLOCKED**. This documentation-only update does not invalidate the
+final 277-passed/2-skipped/359-subtest offline result or the completed Prompt 16
+Sections A-C evidence. STOP; do not claim V15 satisfied or begin Prompt 17 as a
+freeze-ready audit.
+
+### V15 real-evidence closure - supersedes the accepted availability block above
+
+Date: 2026-12-16. The owner authorized the exact bounded V15-enabling
+sequence previously documented: DB1 only; dry-run, one fixed
+identity/capability lifecycle, `metadata`, then `metadata+logic`; the configured
+least-privilege identity and safe window; unchanged limits/timeouts; no
+`safe-profile`, `full-readonly`, samples, user-data scans, external queries,
+DB2 activity, publication or Git write; private/local evidence followed by an
+offline real three-run comparison.
+
+#### Candidate and zero-connection preflight
+
+The uncommitted candidate was pinned without a Git mutation. HEAD remained
+`7e9c7c402a532f2558eee65a890d0ba7a42e1b5c`; the 102 production/test files had
+aggregate SHA-256
+`1ab30683bfb5c01c26fbabc678858b4719ede8cc5bdf45bae1c043caa17f1d4d`.
+The broader tracked tree excluding this live report contained 247 files and
+fingerprinted as
+`5349a957a057ef3974f2873ee81c72cb9d2b8a011fd9b31206544f3697e56d49`.
+Exactly two configured targets existed and only the first was selected
+internally as `DB1`. The existing two DB1 runs in each authorized mode were
+fingerprinted before live activity.
+
+All 37 registered SQL statements passed static read-only validation. Both
+`metadata` and `metadata+logic` resolved with
+`permits_data_scans=false`, no samples, no exact counts and no relationship
+validation. Query timeout remained 60 seconds, sample limit 50, profile
+threshold 1,000,000 and exact-count threshold 100,000. No connection occurred
+in this preflight.
+
+#### Fixed identity/capability lifecycle
+
+One connection lifecycle ran only `connection_identity`,
+`server_capabilities` and `database_capabilities`; each returned one row. The
+current database matched DB1 exactly. Server and login output were sanitized,
+and the resulting visibility scope fingerprint was
+`972e25c8b6cddf1d0fb785a9547b56ef6bd0a0e9133bd34085da4a8d3203d063`.
+Rollback/close protections applied; no mutation or external query was
+attempted.
+
+#### Third DB1 metadata run
+
+Private alias `DB1-METADATA-V15-C` completed as `COMPLETE` / `SUCCESS` with
+`COMPLETE` discovery and 20/20 coverage. Fourteen stages passed and six were
+correctly `SKIPPED_BY_MODE`; warnings and errors were zero. All 162 checksum
+entries across 163 files verified. Corrected RLS evidence recorded `ABSENT`
+with zero visible rows. Profile, low-cardinality, sample-index and masking
+artifacts contained zero rows, and no sample payload existed.
+
+The independent evidence audit passed all 12 checks with zero violations. It
+classified 806 columns, including 145 sensitive columns, and inspected zero
+sensitive values because the mode performed no profiling or sampling. The run
+tree fingerprint was
+`0c9502c181cfe5c2d6a842017d8233ce5ead82d73bf0aba425eb56b345585ed2`.
+
+#### Third DB1 metadata+logic run
+
+Private alias `DB1-LOGIC-V15-C` completed as `COMPLETE` / `SUCCESS` with 20/20
+coverage. Seventeen stages passed and three data/profile stages were correctly
+skipped; warnings and errors were zero. All 989 checksum entries across 990
+files verified. RLS again recorded `ABSENT` with zero visible rows.
+
+The run contained 822 sanitized definition rows and 2,545 static dependency
+rows. It recorded 114 static external references with every external query
+flag false. SQL Agent evidence contained three job rows and four static
+reference rows; no raw command field persisted and no job, step, procedure or
+function was invoked. User-data artifacts contained zero rows and no sample
+payload existed. The 12-check privacy audit passed with zero violations, 806
+classified columns, 145 sensitive columns and zero sensitive values inspected.
+The run tree fingerprint was
+`d67e2964650b33891892f55011bb0637351e95f82d5c83f435fd71241e9b9462`.
+
+Exactly three DB1 live connection lifecycles occurred in the complete enabling
+sequence: fixed identity/capability, metadata and metadata+logic. No DB2
+connection, database mutation, user-data scan, external-system query or
+discovered-code execution occurred.
+
+#### Real three-run V15 smoke
+
+After every live connection had closed, `pyodbc.connect` and socket connection
+boundaries were hard-blocked. The three chronological DB1 `metadata+logic`
+runs loaded as the same database, mode, tool version and visibility scope. All
+three source hashes were recorded before comparison.
+
+The in-memory comparison created no output. It produced 46 categories and
+11,886 rows, with complete A-B, B-C and A-C interval and pair-availability
+evidence on every row. Primary statuses were 3,879 `UNCHANGED`, 8,002
+`NOT_COMPARABLE`, four `CHANGED_A_TO_B` and one `REMOVED_IN_B`. Across all
+intervals there were 11,641 `UNCHANGED`, 24,005 `NOT_COMPARABLE`, eight
+`CHANGED`, two `REMOVED` and two `NOT_AVAILABLE` occurrences. Timeline events
+contained four `CHANGED_A_TO_B` and one `REMOVED_IN_B`.
+
+All required filters and pagination totals reconciled: `ADDED` 0, `REMOVED` 1,
+`CHANGED_ONLY` 4, `UNCHANGED` 3,883, `NOT_COMPARABLE` 8,002 and
+`NOT_AVAILABLE` 2. A zero-row `ADDED` result is truthful; the permanent
+synthetic matrix supplies the required added/re-added/reverted branch evidence
+without fabricating a live event. Numeric evidence appeared on 1,135 rows with
+A/B/C and B-A/C-B/C-A deltas. All 822 definition records carried three-run
+sources; no definitions changed, so zero empty or fabricated diff blocks were
+emitted.
+
+Explicit JSON, CSV and static HTML exports passed. JSON summary/category totals
+matched in-memory evidence, CSV contained all 11,886 rows, HTML contained A-B,
+B-C and A-C interval labels using U+2192 and no scripts, and there were no
+comparison warnings. All three source hashes were unchanged afterward and no
+connection boundary fired. The dedicated synthetic three-run timeline,
+uncertainty, filter, pagination, definition-diff and export set then passed
+6/6 tests. The production/test fingerprint remained exactly unchanged, and
+DB1 now contains three completed compatible runs in both `metadata` and
+`metadata+logic` mode.
+
+#### Authoritative V11-V17 disposition
+
+| ID | Final evidence | Status |
+|---|---|---|
+| V11 | Four durable real DB1/DB2 exports passed policy, checksum, independent audit and cross-process persistence checks. | PASS |
+| V12 | Synthetic four-policy, canary, nonempty-placeholder and tamper rejection matrix passed. | PASS |
+| V13 | Versioned DB1/DB2 offline regenerations passed checksums, no-overwrite and source-integrity checks. | PASS |
+| V14 | Real compatible DB1/DB2 two-run comparisons and explicit exports passed. | PASS |
+| V15 | Three chronological compatible real DB1 runs passed A-B/B-C/A-C evidence, filters, pagination, deltas, definitions, static HTML/CSV/JSON and source-integrity checks; dedicated synthetic edge cases passed 6/6. | **PASS** |
+| V16 | Real mixed-mode comparison produced its warning, zero false added/removed events and parseable matching exports. | PASS |
+| V17 | Final smoke operations had zero comparison-time connections, unchanged source hashes and no publication or committed runtime evidence. | PASS |
+
+V15 evidence-availability block: **CLOSED**. Final Step 10 / Prompt 16 gate:
+**PASS**. The earlier blocked and owner-accepted limitation entries remain as
+historical sequence evidence and are superseded by this real validation. No
+runtime evidence was uploaded, staged or committed. No Git write was performed,
+and the unrelated `.vscode/` directory remains untouched. STOP; Prompt 17 has
+not been started and still requires separate authorization.
+
+## Step 11 - final-candidate DB2 revalidation under Prompt 15
+
+Date: 2026-12-16. The owner explicitly started Step 11 and authorized DB2
+revalidation under the established Prompt 15 contract. Scope was the exact
+second configured target only: zero-connection preflight, one fixed
+identity/capability lifecycle, `metadata`, then `metadata+logic`; unchanged
+limits/timeouts; no `safe-profile`, `full-readonly`, samples, user-data scans,
+external queries, DB1 connection, publication or Git write. Steps 12 and 13
+were not started during this gate.
+
+### Candidate, scope and preflight
+
+The 102 production/test files retained aggregate SHA-256
+`1ab30683bfb5c01c26fbabc678858b4719ede8cc5bdf45bae1c043caa17f1d4d`.
+Exactly two configured targets existed, and only the second was selected
+internally as `DB2`. All 37 registered SQL statements passed static read-only
+validation. Both authorized modes resolved with
+`permits_data_scans=false`, no samples, no exact counts and no relationship
+validation. Query timeout remained 60 seconds, sample limit 50, profile
+threshold 1,000,000 and exact-count threshold 100,000.
+
+Before DB2 activity, fingerprints were recorded for all six completed DB1
+containers and the four existing compatible DB2 containers. No connection
+occurred during preflight.
+
+### Fixed DB2 identity/capability lifecycle
+
+One connection lifecycle ran only `connection_identity`,
+`server_capabilities` and `database_capabilities`; each returned one row. The
+current database matched the exact second configured target. Server/login
+output remained sanitized, and visibility scope fingerprint
+`9949b86d096a31e7d7a7a21e69edc4280f73ac775749cb87e267e587a26de116`
+was recorded. No DB1 connection, mutation or external query occurred.
+
+### DB2 metadata revalidation
+
+Private alias `DB2-METADATA-STEP11` completed `COMPLETE` / `SUCCESS` with
+`COMPLETE` discovery and 20/20 coverage. Fourteen stages passed and six were
+correctly `SKIPPED_BY_MODE`; warnings and errors were zero. All 273 checksum
+entries across 274 files verified. Corrected RLS evidence recorded `ABSENT`
+with zero visible rows. Profile, low-cardinality, sample-index and masking
+artifacts contained zero rows, and no sample payload existed.
+
+The independent audit passed all 12 checks with zero violations, 2,089
+classified columns, 275 sensitive columns and zero sensitive values inspected.
+The run tree fingerprint was
+`cf4db167763ba5830de0057c8ed3511ae2833a26ed7305437ae66b260689dad5`.
+All six DB1 source containers were equal before and after the run.
+
+### DB2 metadata+logic revalidation
+
+Private alias `DB2-LOGIC-STEP11` completed `COMPLETE` / `SUCCESS` with 20/20
+coverage. Seventeen stages passed and three data/profile stages were correctly
+skipped; warnings and errors were zero. All 1,105 checksum entries across 1,106
+files verified. RLS again recorded `ABSENT` with zero visible rows.
+
+Static evidence contained 827 sanitized definition rows, 2,495 dependency
+rows and 114 external-reference rows, with zero external queries. SQL Agent
+evidence contained three job rows and four static reference rows; no raw
+command field persisted and no job, step, procedure or function was invoked.
+User-data artifacts contained zero rows and no sample payload existed.
+
+The independent audit again passed all 12 checks with zero violations, 2,089
+classified columns, 275 sensitive columns and zero sensitive values inspected.
+The run tree fingerprint was
+`f679e9a8b918dcdcc181a38bb17debf0a988df76db5a8bbf21f5ac01afb93e98`.
+All six DB1 source containers were equal before and after this run.
+
+### Step 11 Prompt 15 acceptance
+
+| ID | Final Step 11 evidence | Status |
+|---|---|---|
+| V07 | The owner separately authorized DB2; the exact second configured identity matched through the fixed capability lifecycle. | PASS |
+| V08 | Ordered DB2 dry-run/identity, metadata and metadata+logic completed with 20/20 coverage, zero warnings/errors and 273/1,105 verified checksums. | PASS |
+| V09 | Both independent privacy audits passed; modes prohibited scans; RLS, external references and Agent evidence were truthful and non-executing. | PASS |
+| V10 | All six DB1 containers remained byte-for-byte fingerprint equivalent; no DB1 connection or cross-target contamination occurred. | PASS |
+
+Step 11 / Prompt 15 revalidation gate: **PASS**. Exactly three DB2 connection
+lifecycles occurred: fixed identity/capability, metadata and metadata+logic.
+The production/test fingerprint remained unchanged. DB1 and DB2 now each have
+three completed compatible runs in both `metadata` and `metadata+logic` mode.
+No runtime evidence was uploaded, staged or committed; no Git write occurred,
+and `.vscode/` remained untouched. **STOP before Step 12.**
+
+## Step 12 - Prompt 00-15 acceptance reconciliation
+
+Date: 2026-12-16. The owner explicitly started Step 12 after the Step 11 DB2
+revalidation. This is a reconciliation and audit checkpoint only. It did not
+authorize or perform a database connection, runtime-evidence mutation, Git
+stage/commit/push, publication, merge, tag, release or deployment. Prompt 16
+and Prompt 17 criteria are outside this reconciliation. Step 13 has not been
+started.
+
+### Reconciled candidate and fresh checks
+
+- Branch and HEAD are `v3.1.1-hardening` at
+  `7e9c7c402a532f2558eee65a890d0ba7a42e1b5c`, exactly zero commits ahead of or
+  behind `origin/v3.1.1-hardening`.
+- The current candidate is not representable by that SHA. In addition to this
+  report, `src/mssql_database_documenter/git_export.py` has 30 added and four
+  removed lines and `tests/test_git_export_policy.py` has 98 added lines.
+  `.vscode/` remains unrelated, untracked and untouched.
+- The exact current production/test candidate previously passed the complete
+  offline suite at **277 passed, 2 skipped and 359 subtests passed**. The
+  focused export/security/containment gate passed 33 tests and 13 subtests.
+  The documented fixed-argv self-test returned the same complete-suite result
+  with `connection_attempted=false` and
+  `output_or_export_created=false`. Compile, imports, help, lazy 22-route app
+  construction and the sanitized dry-run also passed; dry-run classified all
+  37 registered SQL statements safe without a connection or runtime-root
+  creation.
+- Both executable Prompt 11 traceability assertions were rerun directly and
+  passed. The active pack again verified all 24 checksum entries with zero
+  missing or mismatched files. `git diff --check` found no error (only the
+  repository's informational LF-to-CRLF notices).
+- Fresh local scans found no tracked `.env`, output/export runtime root,
+  credential file, or SQL Server data/backup artifact; no `.mdf`, `.ndf`,
+  `.ldf`, `.bak`, `.trn`, `.sqldump` or `.bacpac` exists anywhere in the
+  working tree. No private-key marker, production pytest import,
+  `shell=True`, `os.system`, Python `eval` or Python `exec` path was found.
+  The ignored local `.env`, `output/` and `git_export/` remain private and
+  untracked.
+- The repository `.venv` is a stale Python 3.13 environment whose recorded
+  WindowsApps base executable is no longer accessible; the global Python 3.11
+  installation does not contain pytest. This was observed after the recorded
+  complete-suite run and is an operator-environment limitation, not a product
+  regression. No dependency installation or environment mutation was
+  authorized or attempted in this reconciliation.
+
+### Exact-SHA CI prerequisite finding
+
+The connected GitHub API freshly reconfirmed both historical green runs:
+
+| SHA | Run / job | Result |
+|---|---|---|
+| `0d146b04594262d22abd57ff4e50d802cd1233cf` | run `49404348146`, job `152062384005` | `Offline developer quality gate`; `Windows / Python 3.11 / offline`; all required steps completed successfully |
+| `7e9c7c402a532f2558eee65a890d0ba7a42e1b5c` | run `49404770114`, job `152063870640` | documentation-head rerun; the same required steps completed successfully |
+
+Neither SHA contains the current `git_export.py` fix or its permanent
+regressions. There is therefore no commit SHA and no Windows/Python 3.11 run
+for the exact current candidate. The Prompt 13 prerequisite is no longer
+valid. Moreover, live third-run and DB2 revalidation work was performed after
+the current export correction without first re-establishing exact-candidate
+CI. No unauthorized Git write occurred, but the mandatory stale-CI stop rule
+was not preserved. This makes T16 a current **FAIL**, not merely missing
+evidence.
+
+Prompts 14 and 15 expressly require Prompt 13 PASS on the same exact code
+candidate. Their underlying sanitized DB1/DB2 evidence remains useful and the
+current export-only change does not establish a database-read defect, but it
+cannot be promoted to formal current-candidate acceptance while that
+prerequisite is invalid. In addition, safe-profile was outside the live
+authorizations and was not exercised; V04 and the safe-profile part of V08
+therefore have no current mandatory live evidence.
+
+### Acceptance B01-B06
+
+| ID | Reconciled evidence | Status |
+|---|---|---|
+| B01 | HEAD, ancestry/baseline reconciliation, branch/upstream, dirty state and current inventory are recorded; the uncommitted candidate is explicitly distinguished from HEAD. | PASS |
+| B02 | Active and historical packs, reports, implementation corpus and commit history were reviewed through the ordered prompt work; historical-log and environment limitations remain disclosed. | PASS |
+| B03 | Active pack checksum verification is 24/24; all historical packs remain preserved. | PASS |
+| B04 | Baseline and later offline commands/results, including explained harness/environment failures, are recorded without upgrading historical counts into current evidence. | PASS |
+| B05 | Baseline work used no live settings/connection/runtime evidence; Step 12 likewise opened no DB connection or runtime operation. | PASS |
+| B06 | A-01 through A-08 remain mapped to owning source, permanent reproducers and protected scope. | PASS |
+
+### Acceptance S01-S10
+
+| ID | Reconciled evidence | Status |
+|---|---|---|
+| S01 | Local-only direct/transitive dependency regression passes with resolved proof. | PASS |
+| S02 | Other-database, linked-server and pass-through leaves are denied with sanitized reason paths. | PASS |
+| S03 | Nested T-SQL UDF and synonym chains are recursively resolved or denied. | PASS |
+| S04 | Opaque, inaccessible, ambiguous, caller-dependent and missing evidence fails closed. | PASS |
+| S05 | Cycle and traversal-budget regressions fail closed without looping. | PASS |
+| S06 | Same-database multipart and case-distinct identifiers require exact safe resolution. | PASS |
+| S07 | External tables, computed dependencies, CLR and corrected RLS catalogue semantics are guarded. | PASS |
+| S08 | RLS and other ineligible surfaces are denied before profile/count/sample/relationship driver calls in all modes. | PASS |
+| S09 | Sampler/profile coverage and reason paths truthfully record guarded skips. | PASS |
+| S10 | Safe tables, metadata no-scan behavior, validated SQL and hard limits remain covered by the current full suite. | PASS |
+
+### Acceptance P01-P15
+
+| ID | Reconciled evidence | Status |
+|---|---|---|
+| P01 | Actual report-derivative canaries and all data-bearing representations are covered by the positive publication inventory. | PASS |
+| P02 | Default publication policy masks unknown/sensitive text and redacts binary payloads. | PASS |
+| P03 | Aggregate-only removes extrema/distribution payloads while retaining allowed aggregate metrics. | PASS |
+| P04 | Exclude omits samples and payload copies while retaining control evidence. | PASS |
+| P05 | Unsupported/legacy schemas are rejected or truthfully omitted; the exact empty-mode placeholder now has an explicit omission contract. | PASS |
+| P06 | Independent verification rejects tampering, unexpected paths and unsupported derivative representations. | PASS |
+| P07 | Policy counters, inventories, omissions and checksums reconcile. | PASS |
+| P08 | Source hashes remain unchanged; failed staging is unpublished; containment, atomic promotion and durable cross-process readability pass. | PASS |
+| P09 | Local reports/comparisons are distinct from public handoff and every derivative retains mandatory human review. | PASS |
+| P10 | Masked-only transforms every nonempty cell, including locally non-sensitive and unknown cells. | PASS |
+| P11 | Credential/binary cells, zero, false, null and Unicode edge cases have the required distinct handling. | PASS |
+| P12 | Duplicate headers, malformed row widths and invalid/missing classification evidence fail closed. | PASS |
+| P13 | Independent verification rejects raw/local-mask sample values and derivative copies. | PASS |
+| P14 | Four synthetic policy combinations and already-masked provenance pass; raw publication policy remains unavailable. | PASS |
+| P15 | Final catalogue reconciliation detects earlier unknown sensitive profiles; no unresolved persistence invariant remains. | PASS |
+
+### Acceptance C01-C09
+
+| ID | Reconciled evidence | Status |
+|---|---|---|
+| C01 | Versioned category availability, reason and provenance are persisted. | PASS |
+| C02 | Complete queried-empty evidence is distinguished from placeholders, missing and inaccessible evidence. | PASS |
+| C03 | Partial/failed/cancelled and legacy evidence remains conservative. | PASS |
+| C04 | Visibility/mode mismatches suppress false additions, removals and field claims. | PASS |
+| C05 | Three-run pair/timeline uncertainty and numeric/definition suppression pass synthetic and real evidence checks. | PASS |
+| C06 | Genuine complete compatible changes, interval events and deltas remain represented. | PASS |
+| C07 | Definition/metric and local-versus-export compatibility behavior remains correct. | PASS |
+| C08 | Filters, pagination, summaries and script-free HTML/CSV/JSON preserve availability and matching totals. | PASS |
+| C09 | Comparison remains offline/in-memory until explicit export and all selected source hashes remain unchanged. | PASS |
+
+### Acceptance D01-D06
+
+| ID | Reconciled evidence | Status |
+|---|---|---|
+| D01 | Native SQL ordering occurs before bounded serialization. | PASS |
+| D02 | Exact integer/decimal/date/time and null semantics pass permanent fixtures. | PASS |
+| D03 | Text, bit, unsupported/specialized and alias types have truthful status and serialization policy. | PASS |
+| D04 | Extrema status remains independent of other profile metrics. | PASS |
+| D05 | Legacy lexical extrema are marked not comparable with native-v1 evidence. | PASS |
+| D06 | Mode bounds, native distribution limits, masking and publication privacy remain enforced. | PASS |
+
+### Acceptance L01-L05
+
+| ID | Reconciled evidence | Status |
+|---|---|---|
+| L01 | Single/multi configured selections preserve exact canonical identity. | PASS |
+| L02 | Unknown, empty and ambiguous CLI targets are rejected before output or connection. | PASS |
+| L03 | Web selection and connection actions use the same allowlist boundary. | PASS |
+| L04 | No server database enumeration exists; dry-run and other offline commands remain available. | PASS |
+| L05 | Operator/runtime documentation separates configured allowlisting from explicit live authorization. | PASS |
+
+### Acceptance R01-R08
+
+| ID | Reconciled evidence | Status |
+|---|---|---|
+| R01 | Run kind and exact unique expected-stage plan are persisted for every mode. | PASS |
+| R02 | Staged operation success remains distinct from full discovery completion. | PASS |
+| R03 | Direct inventory retains its independent two-stage completion contract. | PASS |
+| R04 | Missing, duplicate and invalid-mode skips cannot produce completed full runs. | PASS |
+| R05 | Warnings, failure, cancellation and early setup retain truthful status/coverage. | PASS |
+| R06 | CLI, Web, registry, loaders and partial-manifest indexing share lifecycle semantics. | PASS |
+| R07 | Manifest/checksum finalization, lazy roots, collision refusal and containment pass. | PASS |
+| R08 | Publication and comparison reject or conservatively qualify partial/failed evidence. | PASS |
+
+### Acceptance X01-X06
+
+| ID | Reconciled evidence | Status |
+|---|---|---|
+| X01 | A connection is cleanup-protected immediately after acquisition, before timeout setup. | PASS |
+| X02 | Rollback and exactly one close attempt remain independent even when rollback fails. | PASS |
+| X03 | Acquisition failure performs no invalid cleanup; cancellation/interrupt paths remain covered. | PASS |
+| X04 | Primary exceptions win and secondary cleanup detail is sanitized. | PASS |
+| X05 | Cleanup-only failures become truthful partial caller lifecycle evidence. | PASS |
+| X06 | Read-only intent, autocommit-off, timeout, allowlist and one-connection/no-commit contract passes. | PASS |
+
+### Acceptance T01-T16
+
+| ID | Reconciled evidence | Status |
+|---|---|---|
+| T01 | All eight findings have red-to-green evidence or a documented protected-tree baseline nonreproduction. | PASS |
+| T02 | Required negative and integration-style synthetic cases are present and pass in the complete suite. | PASS |
+| T03 | The executable traceability index maps every Prompt 11 ID to an existing test and source; its assertion passed. | PASS |
+| T04 | Prompt 11 test sources contain no skip/xfail directive; existing tests were not weakened. | PASS |
+| T05 | All protected regression families pass in the current 277-test offline result. | PASS |
+| T06 | Exact current production/test candidate complete offline suite: 277 passed, 2 justified platform skips, 359 subtests. | PASS |
+| T07 | Fixed-argv self-test passed the same scope with live tests excluded, no DB connection and no runtime roots. | PASS |
+| T08 | Compile/import/help and lazy app construction passed without runtime evidence creation. | PASS |
+| T09 | Sanitized dry-run classified all 37 registered SQL statements safe and made no connection. | PASS |
+| T10 | Junction/reparse containment passes; two symlink cases retain their documented Windows privilege skips. | PASS |
+| T11 | Guard review and static scan found no production pytest coupling or arbitrary shell/Python/SQL execution surface. | PASS |
+| T12 | Clean-root/fail-fast evidence records zero network/ODBC attempts for offline gates and no generated runtime roots. | PASS |
+| T13 | HEAD and prior checkpoints are known, but the current production/test changes have no exact candidate commit SHA or currently authorized checkpoint. | **BLOCKED - CURRENT CANDIDATE UNCOMMITTED** |
+| T14 | Green Windows/Python 3.11 runs exist only for older SHAs; none contains the current export fix/tests. | **BLOCKED - NO EXACT-CANDIDATE CI** |
+| T15 | Workflow structure and historical job steps are verified, but required current-candidate job/log evidence cannot exist before T13/T14. | **BLOCKED - NO CURRENT RUN** |
+| T16 | No unauthorized Git write occurred, but stale CI did not block later live third-run/DB2 revalidation activity after the export correction. | **FAIL - MANDATORY SEQUENCE VIOLATED** |
+
+### Acceptance G01-G06
+
+| ID | Reconciled evidence | Status |
+|---|---|---|
+| G01 | Every enumerated execution path remains behind the read-only validator/cursor; no mutation, discovered-code execution or external traversal path was found. | PASS |
+| G02 | Loopback host, origin/CSRF, action/database allowlists, job control, redaction, headers and no-debug behavior remain covered. | PASS |
+| G03 | Output, browser, publication, regeneration and comparison containment and safe lifecycle tests pass. | PASS |
+| G04 | Changed files, local credential-value patterns and staged publication evidence passed privacy/secret review without printing sensitive values. | PASS |
+| G05 | No tracked runtime root, `.env`, credential or SQL Server database/backup file exists; historical private evidence was not mutated by Step 12. | PASS |
+| G06 | Package/source version remains 0.3.2, README identifies v3.1.2 and not-ready status, and prompt authority/governance remains consistent. | PASS |
+
+### Acceptance V01-V10
+
+| ID | Reconciled evidence | Status |
+|---|---|---|
+| V01 | Bounded DB1 authorization and least-privilege/window/scope evidence exists, but Prompt 13 is not valid for the current candidate. | **BLOCKED - PREREQUISITE INVALID** |
+| V02 | DB1 identity, dry-run and metadata evidence passed underneath, but it predates a valid same-candidate Prompt 13 gate. | **BLOCKED - PREREQUISITE INVALID** |
+| V03 | DB1 metadata+logic/no-scan/static-logic evidence passed underneath, but not after a valid current Prompt 13 gate. | **BLOCKED - PREREQUISITE INVALID** |
+| V04 | Safe-profile was not authorized or exercised, and Prompt 13 is invalid for the current candidate. | **BLOCKED - MANDATORY LIVE EVIDENCE ABSENT** |
+| V05 | DB1 manifests/privacy/integrity audits passed underneath, but cannot be current-candidate acceptance without Prompt 13. | **BLOCKED - PREREQUISITE INVALID** |
+| V06 | DB1 limitations are disclosed and no DB2/full mode occurred in its prompt, but formal current-candidate validity is absent. | **BLOCKED - PREREQUISITE INVALID** |
+| V07 | Separate DB2 authorization and exact identity were verified in Step 11, but Prompt 15 requires Prompt 14 and Prompt 13 valid on the same candidate. | **BLOCKED - PREREQUISITE INVALID** |
+| V08 | Ordered DB2 identity/metadata/logic passed; safe-profile was not exercised and the Prompt 13/14 prerequisite chain is invalid. | **BLOCKED - PREREQUISITE AND PROFILE EVIDENCE ABSENT** |
+| V09 | DB2 privacy/read-only/coverage audits passed underneath, but cannot cure the invalid prerequisite chain. | **BLOCKED - PREREQUISITE INVALID** |
+| V10 | DB1 hashes remained unchanged and no cross-target traversal occurred, but formal Prompt 15 validity still depends on Prompt 13/14. | **BLOCKED - PREREQUISITE INVALID** |
+
+### Step 12 verdict and required repair order
+
+| Status | Count |
+|---|---:|
+| PASS | 83 |
+| BLOCKED | 13 |
+| FAIL | 1 |
+| **Total Prompt 00-15 IDs** | **97** |
+
+All 97 Prompt 00-15 acceptance IDs are accounted for. The remediation is
+**NOT READY FOR A FINAL DOCUMENTATION-ONLY CHECKPOINT OR FREEZE**. The minimum
+contract repair is: obtain fresh bounded Git authorization; checkpoint only
+the intended candidate (excluding `.env`, runtime evidence and `.vscode/`);
+run and verify Windows/Python 3.11 CI on that exact SHA; then revalidate DB1
+under Prompt 14 and DB2 under Prompt 15 in order with explicit live scope,
+including safe-profile only if separately authorized. This ordered rerun is
+what converts T16 from a sequence failure and clears V01-V10; documentation
+alone cannot do so.
+
+No such Git or database action is authorized by Step 12. **STOP before Step
+13.**

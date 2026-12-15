@@ -1,7 +1,10 @@
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -126,6 +129,21 @@ def profile_run(base: Path) -> Path:
 def read_csv_rows(path: Path) -> list[dict[str, str]]:
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         return list(csv.DictReader(handle))
+
+
+def mode_placeholder_run(base: Path, *, with_row: bool = False) -> Path:
+    """Mirror the header-only profile/sample placeholders in real metadata+logic runs."""
+    run, _ = sample_run(base)
+    rows = ([{"status": "SKIPPED_BY_MODE", "explanation": "Synthetic regression"}]
+            if with_row else [])
+    for relative in (
+        "13_Data_Profiling/COLUMN_PROFILE.csv",
+        "13_Data_Profiling/LOW_CARDINALITY_VALUES.csv",
+        "14_Samples/MASKING_REPORT.csv",
+        "14_Samples/SAMPLE_INDEX.csv",
+    ):
+        write_csv(run / relative, ("status", "explanation"), rows)
+    return run
 
 
 def derivative_report_run(base: Path) -> Path:
@@ -257,6 +275,86 @@ class GitExportSamplePolicyTests(unittest.TestCase):
             self.assertFalse(policy["raw_sample_payloads_included"])
             manifest = json.loads((exported / "00_Run_Metadata" / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest["git_export"]["sample_policy"], "exclude")
+
+    def test_real_shape_empty_mode_placeholders_are_truthfully_omitted(self) -> None:
+        placeholder_paths = (
+            "13_Data_Profiling/COLUMN_PROFILE.csv",
+            "13_Data_Profiling/LOW_CARDINALITY_VALUES.csv",
+            "14_Samples/MASKING_REPORT.csv",
+            "14_Samples/SAMPLE_INDEX.csv",
+        )
+        for profile_policy in ("mask_unknown_text", "aggregate_only"):
+            with self.subTest(profile_policy=profile_policy), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                run = mode_placeholder_run(base)
+                before = {
+                    path.relative_to(run).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in run.rglob("*") if path.is_file()
+                }
+                exported = create_git_export(
+                    run,
+                    output_root=base / "output",
+                    git_export_root=base / "git_export",
+                    profile_value_policy=profile_policy,
+                )
+                after = {
+                    path.relative_to(run).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in run.rglob("*") if path.is_file()
+                }
+                self.assertEqual(before, after)
+                self.assertTrue(audit_run_evidence(exported, require_git_export_policy=True).passed)
+                policy = json.loads(
+                    (exported / "99_Git_Handoff" / "GIT_EXPORT_POLICY.json").read_text(encoding="utf-8")
+                )
+                omissions = {item["path"]: item["reason"] for item in policy["omitted_artifacts"]}
+                for relative in placeholder_paths:
+                    self.assertFalse((exported / relative).exists())
+                    self.assertEqual(
+                        omissions[relative],
+                        "EMPTY_MODE_PLACEHOLDER_OMITTED_BY_CONTRACT",
+                    )
+
+    def test_nonempty_mode_placeholder_is_not_silently_omitted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            run = mode_placeholder_run(base, with_row=True)
+            with self.assertRaisesRegex(GitExportError, "Contracted publication CSV is invalid"):
+                create_git_export(
+                    run,
+                    output_root=base / "output",
+                    git_export_root=base / "git_export",
+                )
+            self.assertFalse((base / "git_export").exists())
+
+    def test_published_export_remains_readable_after_subprocess_exit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            run = mode_placeholder_run(base)
+            repository = Path(__file__).resolve().parents[1]
+            environment = os.environ.copy()
+            environment["PYTHONPATH"] = os.pathsep.join(filter(None, (
+                str(repository / "src"), environment.get("PYTHONPATH", ""),
+            )))
+            script = (
+                "from pathlib import Path; "
+                "from mssql_database_documenter.git_export import create_git_export; "
+                "import sys; "
+                "create_git_export(Path(sys.argv[1]), output_root=Path(sys.argv[2]), "
+                "git_export_root=Path(sys.argv[3]))"
+            )
+            completed = subprocess.run(
+                [sys.executable, "-c", script, str(run), str(base / "output"), str(base / "git_export")],
+                cwd=repository,
+                env=environment,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            exported = base / "git_export" / "MSSQL" / "School" / "run_20260101"
+            self.assertTrue((exported / "00_Run_Metadata" / "manifest.json").is_file())
+            self.assertTrue(audit_run_evidence(exported, require_git_export_policy=True).passed)
+            self.assertFalse(any(path.name.startswith(".run_") for path in exported.parent.iterdir()))
 
     def test_masked_only_sanitizes_copy_without_mutating_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
