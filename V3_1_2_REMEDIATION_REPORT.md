@@ -1843,3 +1843,437 @@ alone cannot do so.
 
 No such Git or database action is authorized by Step 12. **STOP before Step
 13.**
+
+## Step 12 corrective rerun after exact-SHA checkpoint
+
+Date: 2026-12-17. The owner requested a fresh Step 12 reconciliation after
+authorizing the corrective checkpoint and push. This rerun was offline only;
+it opened no SQL Server connection and did not mutate local runtime evidence.
+
+### Corrective checkpoint and current evidence
+
+- The intended three-file remediation was committed as
+  `c710aedd27fe56b768876de71da2a96061520dcb` with message
+  `fix: harden v3.1.2 export publication boundary` and fast-forward pushed to
+  `origin/v3.1.1-hardening`. The branch is zero ahead and zero behind.
+- Protected `.env`, `output/`, `git_export/`, SQL Server data/backup files and
+  unrelated `.vscode/` were not staged or uploaded. The only remaining
+  nonignored working-tree item before this report update was `.vscode/`.
+- Exact-SHA GitHub Actions run `49675004029`, job `153008943756`,
+  `Windows / Python 3.11 / offline`, completed successfully. Checkout,
+  Python setup, clean-root assertion, dependency installation,
+  compile/import, the non-live regression suite, the final no-runtime-root
+  assertion and all post steps passed. The job log reports
+  **279 passed and 359 subtests passed** in 7.80 seconds.
+- The repaired ignored project environment uses Python 3.11.9 and has no
+  broken declared dependency. The fresh local exact-candidate gate passed at
+  **277 passed, 2 skipped and 359 subtests passed** in 33.35 seconds. The two
+  skips remain the documented Windows symlink-privilege cases.
+- The active pack again verified 24/24 checksums. Diff hygiene passed. No
+  tracked runtime root, `.env`, credential or `.mdf`, `.ndf`, `.ldf`, `.bak`,
+  `.trn`, `.sqldump` or `.bacpac` file was found.
+
+### Previously blocked/failed acceptance reconciliation
+
+| ID | Corrective result | Status |
+|---|---|---|
+| T13 | Exact candidate SHA, bounded three-file checkpoint, commit message, branch and fast-forward push are recorded. | PASS |
+| T14 | Windows/Python 3.11 run `49675004029` passed on exact SHA `c710aedd27fe56b768876de71da2a96061520dcb`. | PASS |
+| T15 | Every required workflow step passed; the suite command excludes the `live` marker and both clean-root assertions passed. | PASS |
+| T16 | The stale-CI condition was corrected before any new live operation: the current checkpoint is green, live gates remain stopped pending explicit authorization, and all Git writes were expressly authorized and bounded. The earlier sequence violation remains disclosed rather than erased. | PASS |
+| V01-V06 | No DB1 connection or Prompt 14 rerun occurred after the restored Prompt 13 gate. Current target/reader/window/mode authorization, ordered evidence and separately authorized safe-profile evidence remain absent. | **BLOCKED - POST-CI DB1 RERUN REQUIRED** |
+| V07-V10 | No DB2 connection or Prompt 15 rerun occurred after a current Prompt 14 PASS. The independent DB2 authorization and ordered post-CI evidence therefore remain absent. | **BLOCKED - DB1 THEN DB2 RERUN REQUIRED** |
+
+The corrected Prompt 00-15 totals are now:
+
+| Status | Count |
+|---|---:|
+| PASS | 87 |
+| BLOCKED | 10 |
+| FAIL | 0 |
+| **Total Prompt 00-15 IDs** | **97** |
+
+The exact-SHA checkpoint and CI blockers are solved, and no acceptance ID is
+currently failed. Ten mandatory live IDs remain blocked. The next permissible
+operation is Prompt 14 DB1 only, after the owner explicitly confirms the exact
+configured DB1 target, approved least-privilege identity, execution window,
+permitted modes/limits and private evidence handling. Safe-profile requires
+separate explicit authorization. Prompt 15 DB2 must wait for Prompt 14 PASS
+and its own independent authorization. **STOP before any live connection.**
+
+## Prompt 14 post-CI DB1 corrective validation
+
+Date: 2026-12-17. The owner explicitly authorized the exact configured DB1
+target `Chikhali SchoolERP` and instructed continuation. The authorization was
+applied to the existing approved least-privilege Windows identity, current
+execution window, unchanged 60-second timeout and limits, and private local
+evidence. Safe-profile was not separately authorized and was not run. DB2 was
+not connected.
+
+### Preflight and identity
+
+- Production/test candidate and exact-SHA CI remained
+  `c710aedd27fe56b768876de71da2a96061520dcb`; the branch was synchronized with
+  upstream. The only working-tree changes were this documentation update and
+  the pre-existing unrelated `.vscode/` directory.
+- The repaired ignored environment used Python 3.11.9 with no broken
+  dependency. More than 900 GiB was free. Offline dry-run had classified all
+  37 registered statements safe and attempted no connection.
+- Control fingerprints and file counts were captured for all 31 existing DB1
+  and DB2 run containers before the live operation.
+- The single authorized identity/capability lifecycle passed for DB1 only.
+  Server/login values stayed sanitized/redacted; the database identity matched
+  exactly and the visibility-scope fingerprint was
+  `cea2a74823eb81477f432aa720ce7ef6fdb4c65d18e81c7ad15501fe7c754e94`.
+  The database itself reported online and writable, so safety continued to
+  rely on the approved least-privilege identity, read-only connection intent,
+  transaction rollback and SQL validation boundaries.
+
+### Metadata result
+
+- New private run: `run_20261216_220051`.
+- Lifecycle: `COMPLETED / SUCCESS / COMPLETE`, 20/20 accounted stages,
+  14 PASS and six truthful mode skips, zero warnings and zero errors.
+- Evidence: 163 files, 162 checksum entries, zero missing/mismatched entries;
+  full-tree SHA-256
+  `22acd06108ecd2888be913337560ff5ff4ac54caf118fbdc39e683b47081e28a`.
+- Resolved policy recorded `permits_data_scans=false`, profiles false and
+  samples false. Profile and sample artifacts contained zero data rows.
+- The RLS/security-predicate catalogue was accessible and returned zero rows,
+  recorded as `ABSENT` with the metadata-visibility limitation. No policy was
+  synthesized or exercised.
+- The independent masking-safety audit passed all 12 checks with zero
+  violations, 806 classified columns, 145 sensitive columns and zero values
+  inspected.
+
+### Metadata+logic result
+
+- New private run: `run_20261216_220204`.
+- Lifecycle: `COMPLETED / SUCCESS / COMPLETE`, 20/20 accounted stages,
+  17 PASS and three truthful mode skips, zero warnings and zero errors.
+- Evidence: 990 files, 989 checksum entries, zero missing/mismatched entries;
+  full-tree SHA-256
+  `ece7de328ec826d744ebd9adad92b92ec122b26f1bd719094bc83cb201f2f1f5`.
+- Resolved policy enabled static programmable and pipeline metadata but kept
+  `permits_data_scans=false`, profiles false and samples false. It catalogued
+  822 definition records, 2,545 dependency rows and 114 static external
+  references; none was traversed or invoked.
+- SQL Agent evidence contained three job rows, four pipeline edges and four
+  reference rows. No non-placeholder command text persisted and no job, step,
+  procedure or function was executed.
+- Profile/sample artifacts again contained zero data rows. The independent
+  audit passed all 12 checks with zero violations, 806 classified columns,
+  145 sensitive columns and zero values inspected.
+
+### Integrity and Prompt 14 acceptance
+
+Post-run comparison found zero control-fingerprint or file-count change among
+all 31 pre-existing DB1/DB2 containers. Exactly the two new DB1 containers
+above were added. No runtime evidence was tracked, staged, uploaded or
+published; no Git write occurred.
+
+| ID | Post-CI DB1 evidence | Status |
+|---|---|---|
+| V01 | Exact DB1 authorization, target, existing approved identity/window, unchanged limits and private evidence handling were applied. | PASS |
+| V02 | Offline dry-run, exact identity/capability gate and metadata completed with 20/20 coverage, verified checksums and zero warning/error. | PASS |
+| V03 | Metadata+logic completed with 20/20 coverage, zero scans, static-only definitions/dependencies/external/Agent evidence and no invocation. | PASS |
+| V04 | Safe-profile was not separately authorized and was not attempted. | **BLOCKED - SEPARATE SAFE-PROFILE AUTHORIZATION REQUIRED** |
+| V05 | Both private runs passed independent 12-check privacy audits, checksum verification and full-tree integrity hashing. | PASS |
+| V06 | Unexercised enabled-RLS, profiling/sampling/relationship branches and static external references are disclosed; DB2 and full-readonly were not attempted. | PASS |
+
+Current Prompt 00-15 totals are **92 PASS, 5 BLOCKED and 0 FAIL**. Prompt 14
+is blocked only on V04 under the strict mandatory acceptance reconciliation.
+DB2 cannot begin until V04 is either exercised under separate explicit
+safe-profile authorization or otherwise dispositioned through an explicitly
+contract-supported owner decision. **STOP before safe-profile or DB2.**
+
+### Authorized DB1 safe-profile continuation
+
+The owner then separately authorized bounded safe-profile for the same exact
+DB1 target, approved identity/window, unchanged configured limits and private
+evidence handling. A fresh control fingerprint was captured for all 33
+existing DB1/DB2 containers before the run.
+
+Private run `run_20261216_221126` completed as
+`COMPLETED_WITH_WARNINGS / SUCCESS_WITH_WARNINGS / COMPLETE`, with all 20/20
+stages PASS, zero fatal errors and one contained object-level warning. Its
+resolved policy recorded:
+
+- sample limit 50 rows;
+- profile and relationship thresholds 1,000,000 rows;
+- low-cardinality limit 50;
+- exact counts disabled; and
+- full-readonly extended validation disabled.
+
+The run contained 1,064 files and 1,063 checksum entries; every checksum
+verified. Its full-tree SHA-256 was
+`9c2aca8d71f9cfdf86f41a3e9d5cc31b65d74100304413da94ef03b90d4f4dc4`.
+
+Coverage was bounded and truthful:
+
+- 794 column profiles completed and one column was skipped for safety/type;
+- extrema were available for 589 rows, 204 had no non-null values and two
+  used the unsupported-type status;
+- 63 objects were sampled, ten were empty and one was inaccessible, for 1,974
+  returned masked rows in total;
+- masking policy recorded 644 preserve, 159 pseudonymize and three redact
+  actions;
+- all 159 eligible relationship checks were data validated; and
+- all 72 table-shape rows recorded exact count not requested/outside the
+  applicable threshold.
+
+The independent 12-check privacy audit passed with zero violations. It
+reviewed 1,061 files, 806 classified columns, 162 sensitive columns and 11,589
+values for correct masking without printing values in this report.
+
+The single warning was a pre-existing SQL Server binding failure while running
+one bounded sample against one view: SQL Server reported invalid column
+`paymode` and could not use that view/function because of binding errors. The
+error was recorded as object-level evidence unavailable; only that object was
+skipped and the stage continued. No timeout, permission escalation, external
+query, mutation, cleanup error or connection failure occurred. No fixture or
+schema repair was attempted.
+
+Post-run integrity comparison found zero change across all 33 pre-existing
+DB1/DB2 control fingerprints and file counts. Exactly the one new DB1
+safe-profile container was added. No runtime evidence was tracked, staged,
+uploaded or published.
+
+V04 is now technically exercised but remains **BLOCKED PENDING OWNER
+ACCEPTANCE OF THE CONTAINED COVERAGE WARNING**, as Prompt 14 requires explicit
+operator acceptance before progression when a warning changes coverage.
+Current Prompt 00-15 totals remain **92 PASS, 5 BLOCKED and 0 FAIL** until that
+acceptance. **STOP before DB2.**
+
+### Owner acceptance of contained DB1 safe-profile warning
+
+The owner explicitly accepted the disclosed single-object coverage warning
+and authorized continuation. The acceptance applies only to the existing
+view-binding defect and its truthful `INACCESSIBLE` sample evidence; it does
+not treat that object as sampled, authorize a database repair, waive privacy
+or read-only controls, or independently authorize DB2.
+
+V04 is therefore **PASS WITH THE ACCEPTED CONTAINED LIMITATION**. Prompt 14 is
+now **PASS** on exact production/test candidate
+`c710aedd27fe56b768876de71da2a96061520dcb`: identity, metadata,
+metadata+logic, bounded safe-profile, checksums, privacy and source-preservation
+gates all passed, with the one inaccessible view explicitly retained.
+
+Current Prompt 00-15 totals are **93 PASS, 4 BLOCKED and 0 FAIL**. The only
+remaining blocked IDs are V07-V10. Prompt 15 requires its own explicit DB2
+authorization for the exact second configured target, approved
+least-privilege identity/window, permitted modes and private evidence. **STOP
+before any DB2 connection.**
+
+## Prompt 15 post-CI DB2 corrective validation
+
+Date: 2026-12-17. The owner independently authorized the exact configured DB2
+target `Shirgaon SchoolERP` under the current approved least-privilege Windows
+identity/window, unchanged timeout/limits and private evidence handling. The
+authorization covered identity, metadata and metadata+logic. Safe-profile was
+not separately confirmed and was not run. No DB1 connection occurred.
+
+### DB2 preflight and identity
+
+- Exact production/test candidate remained
+  `c710aedd27fe56b768876de71da2a96061520dcb` with green exact-SHA CI and the
+  branch synchronized to upstream. This report and unrelated `.vscode/` were
+  the only working-tree differences.
+- The repaired Python 3.11 environment remained healthy, more than 900 GiB was
+  free, and all 37 registered statements retained the prior offline safe
+  classification.
+- Control fingerprints and counts were captured for all 34 existing DB1/DB2
+  containers before connecting.
+- The single identity/capability lifecycle selected only DB2 and matched
+  `Shirgaon SchoolERP` exactly. Server/login stayed sanitized/redacted. The
+  visibility-scope fingerprint was
+  `cea2a74823eb81477f432aa720ce7ef6fdb4c65d18e81c7ad15501fe7c754e94`,
+  matching the established reader scope. The database reported online and
+  writable, so the approved least-privilege/read-only application boundaries
+  remained mandatory.
+
+### DB2 metadata result
+
+- New private run: `run_20261216_221955`.
+- Lifecycle: `COMPLETED / SUCCESS / COMPLETE`, 20/20 accounted stages,
+  14 PASS and six mode skips, zero warnings and zero errors.
+- Evidence: 274 files and 273 checksum entries with zero verification failure;
+  full-tree SHA-256
+  `1733d66fe07dba9aa8465e164ec352e730fab9d8a87920fa6a5dedcb6a703996`.
+- Resolved policy prohibited data scans, profiles and samples; profile/sample
+  artifacts contained zero rows. The accessible RLS catalogue returned zero
+  visible predicates and recorded truthful `ABSENT` evidence.
+- The 12-check privacy audit passed with zero violations, 2,089 classified
+  columns, 275 sensitive columns and zero values inspected.
+
+### DB2 metadata+logic result
+
+- New private run: `run_20261216_222036`.
+- Lifecycle: `COMPLETED / SUCCESS / COMPLETE`, 20/20 accounted stages,
+  17 PASS and three mode skips, zero warnings and zero errors.
+- Evidence: 1,106 files and 1,105 checksum entries with zero verification
+  failure; full-tree SHA-256
+  `ee9c5fdc177f86ad7ed7637700738c08a0d0c4f9bb8b6a58643f531ae225bbc4`.
+- Policy enabled static programmable/pipeline cataloguing while continuing to
+  prohibit data scans, profiles and samples. It recorded 827 definitions,
+  2,495 dependencies and 114 static external references without traversal or
+  invocation.
+- SQL Agent evidence contained three jobs, four pipeline edges and four
+  references. No non-placeholder command text persisted and no job, step,
+  procedure or function was executed.
+- The 12-check privacy audit again passed with zero violations, 2,089
+  classified columns, 275 sensitive columns and zero values inspected.
+
+### DB2 integrity and Prompt 15 acceptance
+
+Post-run comparison found zero file-count or control-fingerprint change among
+all 34 pre-existing containers. This includes every DB1 metadata,
+metadata+logic and safe-profile container. Exactly the two new DB2 runs above
+were added. No runtime evidence was tracked, staged, uploaded or published;
+no Git write occurred.
+
+| ID | Post-CI DB2 evidence | Status |
+|---|---|---|
+| V07 | Independent exact DB2 authorization and identity/capability verification passed under the approved reader/window/limits/private-evidence contract. | PASS |
+| V08 | Ordered identity, metadata and metadata+logic passed; DB2 safe-profile was not separately authorized or executed. | **BLOCKED - SEPARATE DB2 SAFE-PROFILE AUTHORIZATION REQUIRED** |
+| V09 | Both runs passed lifecycle, checksums, no-scan/static-only coverage and independent 12-check privacy audits. | PASS |
+| V10 | All 34 prior containers, including every DB1 container, remained unchanged; no DB1 connection, cross-target cache or traversal occurred. | PASS |
+
+Current Prompt 00-15 totals are **96 PASS, 1 BLOCKED and 0 FAIL**. V08 is the
+only remaining blocked criterion. Prompt 15 cannot become a full mandatory
+PASS until DB2 safe-profile is separately authorized, executed and audited,
+including operator disposition of any coverage-changing warning. **STOP before
+DB2 safe-profile.**
+
+### Authorized DB2 safe-profile continuation
+
+The owner then separately authorized bounded safe-profile for the same DB2
+target, approved identity/window, unchanged configured limits, masking and
+private evidence. Control fingerprints were captured for all 36 existing
+DB1/DB2 containers before the run.
+
+Private run `run_20261216_222421` completed as
+`COMPLETED_WITH_WARNINGS / SUCCESS_WITH_WARNINGS / COMPLETE`, with all 20/20
+stages PASS, zero fatal errors and one contained object-level warning. The
+effective policy retained the 50-row sample limit, 1,000,000-row profile and
+relationship thresholds, low-cardinality limit 50, exact counts disabled and
+full-readonly extended validation disabled.
+
+The run contained 1,291 files and 1,290 checksum entries; every checksum
+verified. Its full-tree SHA-256 was
+`2769f4aed4117bebd5eeb64be734db158052fc2db6f3a815ba225664de245303`.
+
+Bounded coverage results were:
+
+- 2,075 column profiles completed and three were skipped for safety/type;
+- extrema were available for 950 rows, 1,124 had no non-null values and four
+  used the unsupported-type status;
+- 106 objects were sampled, 78 were empty and one was inaccessible, for 2,989
+  returned masked rows;
+- masking policy recorded 1,802 preserve, 285 pseudonymize and two redact
+  actions;
+- all 605 eligible relationship checks were data validated; and
+- all 183 table-shape rows recorded exact count not requested/outside the
+  applicable threshold.
+
+The independent 12-check privacy audit passed with zero violations. It
+reviewed 1,288 files, 2,089 classified columns, 287 sensitive columns and
+12,872 values for correct masking without printing data values.
+
+The sole warning was the same class of pre-existing SQL Server view-binding
+failure observed on DB1: one bounded sample reported invalid column `paymode`
+and could not use the affected view/function. That object's sample evidence
+was truthfully `INACCESSIBLE`; the object was skipped and the stage continued.
+No timeout, permission escalation, external query, mutation, cleanup error or
+connection failure occurred. No database repair or fixture was attempted.
+
+Post-run comparison found zero file-count or control-fingerprint change among
+all 36 pre-existing containers, including every DB1 run. Exactly one new DB2
+safe-profile container was added. No runtime evidence was tracked, staged,
+uploaded or published.
+
+V08 is technically exercised but remains **BLOCKED PENDING OWNER ACCEPTANCE
+OF THE CONTAINED COVERAGE WARNING**. Current Prompt 00-15 totals remain
+**96 PASS, 1 BLOCKED and 0 FAIL** until that acceptance. **STOP before final
+reconciliation or any further live operation.**
+
+### Owner acceptance and final Prompt 15 disposition
+
+The owner explicitly accepted the disclosed single-object DB2 coverage
+warning and authorized continuation. This accepts the truthful inaccessible
+sample limitation only; it does not claim that the affected view was sampled,
+authorize schema repair, waive privacy/read-only controls, or permit another
+live operation.
+
+V08 is therefore **PASS WITH THE ACCEPTED CONTAINED LIMITATION**. Prompt 15 is
+now **PASS** on exact production/test candidate
+`c710aedd27fe56b768876de71da2a96061520dcb`: independent DB2 authorization,
+identity, metadata, metadata+logic, bounded safe-profile, checksums, privacy,
+DB1 preservation and no-cross-target gates all passed.
+
+## Step 12 final Prompt 00-15 reconciliation
+
+Date: 2026-12-17. The final offline closing checks found:
+
+- HEAD and upstream both remain
+  `c710aedd27fe56b768876de71da2a96061520dcb`, zero ahead and zero behind;
+- the production/test candidate remains the exact SHA that passed Windows
+  run `49675004029`, job `153008943756`;
+- only this documentation update and the pre-existing unrelated `.vscode/`
+  directory differ locally;
+- diff hygiene has no error, with only informational LF-to-CRLF notices;
+- no `.env`, runtime root, credential, SQL Server data/backup or publication
+  evidence is tracked; and
+- the active prompt pack still verifies all 24 protected checksum entries.
+
+Final Prompt 00-15 acceptance totals:
+
+| Status | Count |
+|---|---:|
+| PASS | 97 |
+| BLOCKED | 0 |
+| FAIL | 0 |
+| **Total** | **97** |
+
+All previously blocked or failed Prompt 00-15 criteria are now solved. The
+accepted DB1 and DB2 warnings remain documented limitations, not hidden clean
+coverage claims. Runtime evidence remains ignored/private and no database
+mutation, external query, publication or unauthorized Git operation occurred.
+
+Step 12 is **PASS**. This report update is not yet committed. **STOP before
+Step 13 final documentation-only checkpoint, commit or push.**
+
+## Step 13 final documentation-only checkpoint
+
+Date: 2026-12-17. The owner explicitly started the final documentation-only
+checkpoint after Step 12 reached 97/97 PASS. This checkpoint does not change
+production code, tests, workflow, prompt-pack bytes or runtime evidence. It
+does not authorize another database connection, publication, merge, tag,
+release or deployment.
+
+Final pre-checkpoint audit:
+
+- exact production/test candidate
+  `c710aedd27fe56b768876de71da2a96061520dcb` remains synchronized with
+  upstream and green in Windows/Python 3.11 run `49675004029`, job
+  `153008943756`; every required job step passed;
+- the final local candidate has one intended tracked difference only:
+  `V3_1_2_REMEDIATION_REPORT.md`;
+- `.vscode/` remains unrelated and untracked; `.env`, `.venv/`, `output/` and
+  `git_export/` remain ignored/private and outside the checkpoint;
+- no SQL Server data/backup file, runtime root, credential or publication
+  evidence is tracked;
+- the report contains no configured server/login value, raw password
+  assignment or private-key marker;
+- `git diff --check` has no error, only informational LF-to-CRLF notices; and
+- the active prompt pack still verifies all 24 checksum entries.
+
+The documentation records 97 PASS, zero BLOCKED and zero FAIL for Prompt
+00-15, while retaining the accepted DB1/DB2 view-binding limitations and all
+private-evidence boundaries. The intended checkpoint contains this report
+only, with commit message
+`docs: record final Prompt 00-15 remediation evidence`.
+
+Step 13 documentation gate: **PASS AND READY FOR THE AUTHORIZED
+DOCUMENTATION-ONLY CHECKPOINT**. The checkpoint remains distinct from final
+freeze, merge, tag, release and deployment decisions.
