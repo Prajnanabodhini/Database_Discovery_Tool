@@ -78,7 +78,8 @@ class FullRunTests(unittest.TestCase):
                 "table_sizes": [{"schema_name": "dbo", "object_name": "Person", "row_count": 1}],
                 "extended_properties": [],
                 "tables": [{"schema_name": "dbo", "object_name": "Person", "object_id": 1}],
-                "dependencies": [], "synonyms": [], "external_tables": [],
+                "views": [], "functions": [], "dependencies": [],
+                "synonyms": [], "external_tables": [],
                 "security_predicates": [],
             }
             run.fetch_dynamic = MagicMock(return_value=[{"total_rows": 1, "non_null_count": 1, "distinct_count": None, "minimum_value": "person@example.test", "maximum_value": "person@example.test", "empty_string_count": 0, "whitespace_string_count": 0, "minimum_length": 19, "maximum_length": 19}])
@@ -156,6 +157,7 @@ class FullRunTests(unittest.TestCase):
         query = next(item for item in PROGRAMMABLE_QUERIES if item.name == "dependencies")
         self.assertNotIn("referenced_minor_name", query.sql)
         self.assertIn("sys.columns", query.sql)
+        self.assertIn("target_column_id", query.sql)
 
     def test_static_reference_analysis_separates_reads_writes_and_calls(self) -> None:
         row = {"definition_sanitized": "SELECT * FROM dbo.Source; INSERT INTO audit.Target(id) SELECT id FROM dbo.Source; EXEC dbo.NextStep"}

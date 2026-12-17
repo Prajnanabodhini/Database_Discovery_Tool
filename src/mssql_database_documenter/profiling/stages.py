@@ -10,8 +10,8 @@ from ..runtime import object_key as _object_key, quote_identifier as _qid
 from ..runtime import write_csv as _csv, write_markdown as _md
 from . import (
     SENSITIVE_CATEGORIES, build_sample_plan, known_row_estimate as _known_row_estimate,
-    evaluate_run_data_read_safety,
-    sample_failure_status, sanitize_sample_rows,
+    DataReadProofContext, evaluate_run_data_read_safety,
+    sample_failure_status, sample_order_columns, sanitize_sample_rows,
     within_safety_threshold as _within_safety_threshold,
 )
 from .policy import (
@@ -177,6 +177,9 @@ class ProfilingStagesMixin:
             headers = [str(col["column_name"]) for col in safe_columns]
             primary_keys = [row for row in self.data.get("primary_keys", []) if row.get("schema_name") == schema and row.get("object_name") == obj]
             indexes = [row for row in self.data.get("indexes", []) if row.get("schema_name") == schema and row.get("object_name") == obj]
+            order_columns = sample_order_columns(
+                object_type, headers, primary_keys, indexes,
+            )
             plan = build_sample_plan(
                 schema_name=schema, object_name=obj, object_type=object_type,
                 requested_rows=self.mode_policy.sample_row_limit,
@@ -187,6 +190,11 @@ class ProfilingStagesMixin:
                 primary_keys=primary_keys, indexes=indexes,
                 read_safety=evaluate_run_data_read_safety(
                     self, schema_name=schema, object_name=obj, object_type=object_type,
+                    proof_context=DataReadProofContext(
+                        "BOUNDED_SAMPLE", projected_columns=tuple(headers),
+                        order_columns=order_columns,
+                        column_ids=tuple(int(col["column_id"]) for col in safe_columns),
+                    ),
                 ),
                 projection_columns=headers,
             )
@@ -252,7 +260,7 @@ class ProfilingStagesMixin:
             property_text[prop_key] = property_text.get(prop_key, "") + " " + str(prop.get("property_value") or "")
         profile_rows: list[dict[str, Any]] = []
         low_cardinality_rows: list[dict[str, Any]] = []
-        safety_by_table = {}
+        safety_by_projection = {}
         for column in self.data["columns"]:
             if column.get("object_type") != "USER_TABLE":
                 continue
@@ -309,11 +317,16 @@ class ProfilingStagesMixin:
                 base["profile_status"] = "SKIPPED_COMPUTED"
                 base["extrema_reason"] = "Computed columns remain outside the profiling policy."
             else:
-                safety = safety_by_table.setdefault(
-                    table_key,
+                safety = safety_by_projection.setdefault(
+                    (table_key, name),
                     evaluate_run_data_read_safety(
                         self, schema_name=schema, object_name=table,
                         object_type="USER_TABLE",
+                        proof_context=DataReadProofContext(
+                            "COLUMN_PROFILE", projected_columns=(name,),
+                            predicate_columns=(name,),
+                            column_ids=(int(column["column_id"]),),
+                        ),
                     ),
                 )
                 if not safety.allowed:
@@ -480,6 +493,9 @@ class ProfilingStagesMixin:
                 safety = evaluate_run_data_read_safety(
                     self, schema_name=schema_name, object_name=object_name,
                     object_type="USER_TABLE",
+                    proof_context=DataReadProofContext(
+                        "EXACT_ROW_COUNT", count_only=True,
+                    ),
                 )
                 if not safety.allowed:
                     exact_count_status = safety.status

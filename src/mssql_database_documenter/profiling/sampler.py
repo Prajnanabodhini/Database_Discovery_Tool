@@ -235,6 +235,36 @@ def _unique_index_order(indexes: Iterable[Mapping[str, object]]) -> tuple[str, .
     return tuple(str(row["column_name"]) for row in ordered)
 
 
+def _sample_ordering(
+    projection_columns: Sequence[str],
+    primary_keys: Iterable[Mapping[str, object]],
+    indexes: Iterable[Mapping[str, object]],
+) -> tuple[tuple[str, ...], str]:
+    projected = set(projection_columns)
+    primary = tuple(
+        column for column in _primary_key_order(primary_keys)
+        if column in projected
+    )
+    if primary:
+        return primary, "PRIMARY_KEY"
+    unique = tuple(
+        column for column in _unique_index_order(indexes)
+        if column in projected
+    )
+    return (unique, "UNIQUE_INDEX") if unique else ((), "UNORDERED_TOP")
+
+
+def sample_order_columns(
+    object_type: str, projection_columns: Sequence[str],
+    primary_keys: Iterable[Mapping[str, object]] = (),
+    indexes: Iterable[Mapping[str, object]] = (),
+) -> tuple[str, ...]:
+    """Return the exact bounded-sample ordering columns within the projection."""
+    if object_type.strip().upper() not in TABLE_TYPES:
+        return ()
+    return _sample_ordering(projection_columns, primary_keys, indexes)[0]
+
+
 def build_sample_plan(
     *,
     schema_name: str,
@@ -256,13 +286,26 @@ def build_sample_plan(
     if requested_rows < 1:
         raise ValueError("Sample row limit must be positive")
     normalized_type = object_type.strip().upper()
+    if read_safety is None:
+        return SamplePlan(
+            schema_name, object_name, normalized_type, requested_rows,
+            "NOT_APPLICABLE", "", False,
+            "SKIPPED_UNSAFE_OR_UNPROVEN_DATA_DEPENDENCY",
+            "READ_SAFETY_PROOF_NOT_PROVIDED", "",
+        )
     if read_safety is not None and not read_safety.allowed:
         return SamplePlan(
             schema_name, object_name, normalized_type, requested_rows,
             "NOT_APPLICABLE", "", False, read_safety.status,
             read_safety.reason_text, ";".join(read_safety.evidence_sources),
         )
-    if projection_columns is not None and not projection_columns:
+    if projection_columns is None:
+        return SamplePlan(
+            schema_name, object_name, normalized_type, requested_rows,
+            "NOT_APPLICABLE", "", False, "SKIPPED_NO_SAFE_PROJECTED_COLUMNS",
+            "PROJECTION_EVIDENCE_NOT_PROVIDED", "COLUMN_CATALOGUE",
+        )
+    if not projection_columns:
         return SamplePlan(
             schema_name, object_name, normalized_type, requested_rows,
             "NOT_APPLICABLE", "", False, "SKIPPED_NO_SAFE_PROJECTED_COLUMNS",
@@ -273,18 +316,9 @@ def build_sample_plan(
             return SamplePlan(schema_name, object_name, normalized_type, requested_rows, "NOT_APPLICABLE", "", False, "SKIPPED_TABLE_SAMPLING_DISABLED")
         if estimated_rows is not None and estimated_rows > profile_large_table_threshold and not sample_large_tables:
             return SamplePlan(schema_name, object_name, normalized_type, requested_rows, "NOT_APPLICABLE", "", False, "SKIPPED_LARGE_TABLE_SAMPLING_DISABLED")
-        projected = set(projection_columns or ())
-        order_columns = tuple(
-            column for column in _primary_key_order(primary_keys)
-            if projection_columns is None or column in projected
+        order_columns, strategy = _sample_ordering(
+            projection_columns, primary_keys, indexes,
         )
-        strategy = "PRIMARY_KEY" if order_columns else ""
-        if not order_columns:
-            order_columns = tuple(
-                column for column in _unique_index_order(indexes)
-                if projection_columns is None or column in projected
-            )
-            strategy = "UNIQUE_INDEX" if order_columns else "UNORDERED_TOP"
     elif normalized_type in VIEW_TYPES:
         if not sample_views:
             return SamplePlan(schema_name, object_name, normalized_type, requested_rows, "NOT_APPLICABLE", "", False, "SKIPPED_VIEW_SAMPLING_DISABLED")
@@ -310,10 +344,7 @@ def build_sample_plan(
         return SamplePlan(schema_name, object_name, normalized_type or "UNKNOWN", requested_rows, "NOT_APPLICABLE", "", False, "SKIPPED_UNSUPPORTED_OBJECT_TYPE")
 
     order_sql = " ORDER BY " + ", ".join(quote_identifier(column) for column in order_columns) if order_columns else ""
-    projection_sql = (
-        ", ".join(quote_identifier(column) for column in projection_columns)
-        if projection_columns is not None else "*"
-    )
+    projection_sql = ", ".join(quote_identifier(column) for column in projection_columns)
     sql = (
         f"SELECT TOP ({requested_rows}) {projection_sql} FROM "
         f"{quote_identifier(schema_name)}.{quote_identifier(object_name)}{order_sql}"
@@ -358,5 +389,5 @@ __all__ = (
     "VIEW_SAMPLE_ALLOWED_STATUS", "VIEW_SAMPLE_DENIED_STATUS",
     "ViewSampleEligibility", "build_sample_plan",
     "evaluate_view_sample_eligibility", "quote_identifier",
-    "sample_failure_status", "sanitize_sample_rows",
+    "sample_failure_status", "sample_order_columns", "sanitize_sample_rows",
 )

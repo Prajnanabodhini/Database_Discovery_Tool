@@ -10,6 +10,8 @@ from typing import Iterable, Mapping
 EXTERNAL_PRIMITIVES = ("OPENQUERY", "OPENROWSET", "OPENDATASOURCE")
 PROGRAMMABLE_TYPES = frozenset({"VIEW", "V", "SQL_SCALAR_FUNCTION", "SQL_TABLE_VALUED_FUNCTION", "SQL_INLINE_TABLE_VALUED_FUNCTION", "FN", "IF", "TF"})
 CLR_TYPES = frozenset({"CLR_SCALAR_FUNCTION", "CLR_TABLE_VALUED_FUNCTION", "FS", "FT"})
+TABLE_TYPES = frozenset({"TABLE", "USER_TABLE", "U"})
+VIEW_TYPES = frozenset({"VIEW", "V"})
 
 
 def _truthy(value: object) -> bool:
@@ -91,6 +93,38 @@ class DataReadSafetyDecision:
         return f"{reason}; path={path}" if path else reason
 
 
+@dataclass(frozen=True, slots=True)
+class DataReadProofContext:
+    """Exact columns and read surface that generated SQL may evaluate."""
+
+    read_kind: str
+    projected_columns: tuple[str, ...] = ()
+    predicate_columns: tuple[str, ...] = ()
+    order_columns: tuple[str, ...] = ()
+    join_columns: tuple[str, ...] = ()
+    column_ids: tuple[int, ...] = ()
+    count_only: bool = False
+
+    @property
+    def referenced_columns(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(
+            self.projected_columns
+            + self.predicate_columns
+            + self.order_columns
+            + self.join_columns
+        ))
+
+
+def _type_matches(requested: str, actual: str) -> bool:
+    requested_kind = requested.strip().upper()
+    actual_kind = actual.strip().upper()
+    if requested_kind in TABLE_TYPES:
+        return actual_kind in TABLE_TYPES
+    if requested_kind in VIEW_TYPES:
+        return actual_kind in VIEW_TYPES
+    return requested_kind == actual_kind
+
+
 def evaluate_data_read_safety(
     *,
     current_database: str,
@@ -106,27 +140,33 @@ def evaluate_data_read_safety(
     static_references: Iterable[Mapping[str, object]] = (),
     external_tables: Iterable[Mapping[str, object]] = (),
     security_predicates: Iterable[Mapping[str, object]] = (),
+    columns: Iterable[Mapping[str, object]] = (),
+    proof_context: DataReadProofContext | None = None,
     catalog_completeness: Mapping[str, bool] | None = None,
     max_nodes: int = 256,
 ) -> DataReadSafetyDecision:
     """Return allow only after the reachable object graph is conclusively local."""
-    evidence = ("OBJECT_CATALOGUE", "DEPENDENCY_CATALOGUE", "SYNONYM_CATALOGUE", "EXTERNAL_TABLE_CATALOGUE", "SECURITY_PREDICATE_CATALOGUE")
+    evidence = (
+        "OBJECT_CATALOGUE", "COLUMN_CATALOGUE", "READ_PROOF_CONTEXT",
+        "DEPENDENCY_CATALOGUE", "SYNONYM_CATALOGUE",
+        "EXTERNAL_TABLE_CATALOGUE", "SECURITY_PREDICATE_CATALOGUE",
+    )
     complete = catalog_completeness or {}
-    missing = tuple(name for name in ("dependencies", "synonyms", "external_tables", "security_predicates") if not complete.get(name, False))
+    required_catalogues = [
+        "objects", "dependencies", "synonyms", "external_tables",
+        "security_predicates",
+    ]
+    if proof_context is not None and (
+        proof_context.referenced_columns or proof_context.column_ids
+    ):
+        required_catalogues.append("columns")
+    missing = tuple(
+        name for name in required_catalogues if not complete.get(name, False)
+    )
 
     all_rows = [dict(row) for rows in (tables, views, functions, synonyms, external_tables) for row in rows]
+    column_rows = [dict(row) for row in columns]
     root_id = _integer(object_id)
-    root_present = (
-        any(_integer(row.get("object_id")) == root_id for row in all_rows)
-        if root_id is not None
-        else any(
-            str(row.get("schema_name") or "") == schema_name
-            and str(row.get("object_name") or "") == object_name
-            for row in all_rows
-        )
-    )
-    if not root_present:
-        all_rows.append({"object_id": root_id, "schema_name": schema_name, "object_name": object_name, "object_type": object_type})
 
     by_id: dict[int, list[dict[str, object]]] = {}
     by_name: dict[tuple[str, str], list[dict[str, object]]] = {}
@@ -148,7 +188,16 @@ def evaluate_data_read_safety(
         status = "SKIPPED_EXTERNAL_OR_OPAQUE_VIEW_DEPENDENCY" if object_type.strip().upper() in {"VIEW", "V"} else "SKIPPED_UNSAFE_OR_UNPROVEN_DATA_DEPENDENCY"
         return DataReadSafetyDecision(False, status, (reason,), path, evidence)
 
-    root_candidates = by_id.get(root_id, []) if root_id is not None else by_name.get((schema_name, object_name), [])
+    root_candidates = (
+        by_id.get(root_id, []) if root_id is not None
+        else by_name.get((schema_name, object_name), [])
+    )
+    root_candidates = [
+        row for row in root_candidates
+        if str(row.get("schema_name") or "") == schema_name
+        and str(row.get("object_name") or "") == object_name
+        and _type_matches(object_type, _kind(row))
+    ]
     if len(root_candidates) != 1:
         return deny("ROOT_OBJECT_MISSING_OR_AMBIGUOUS", (f"{schema_name}.{object_name}",))
     root = root_candidates[0]
@@ -157,15 +206,78 @@ def evaluate_data_read_safety(
     if max_nodes < 1:
         return deny("DEPENDENCY_TRAVERSAL_BUDGET_EXCEEDED", (_label(root),))
 
-    visited: set[tuple[str, object]] = set()
-    active: set[tuple[str, object]] = set()
+    visited: set[tuple[tuple[str, object], tuple[int, ...] | None]] = set()
+    active: set[tuple[tuple[str, object], tuple[int, ...] | None]] = set()
     nodes_seen = 0
 
     def identity(row: Mapping[str, object]) -> tuple[str, object]:
         row_id = _integer(row.get("object_id"))
         return ("id", row_id) if row_id is not None else ("name", (str(row.get("schema_name") or ""), str(row.get("object_name") or "")))
 
-    def resolve_target(dep: Mapping[str, object], path: tuple[str, ...]) -> dict[str, object] | DataReadSafetyDecision:
+    def object_columns(row: Mapping[str, object]) -> list[dict[str, object]]:
+        row_id = _integer(row.get("object_id"))
+        result = []
+        for column in column_rows:
+            column_object_id = _integer(column.get("object_id"))
+            if row_id is not None and column_object_id is not None:
+                if row_id != column_object_id:
+                    continue
+            elif (
+                str(column.get("schema_name") or "") != str(row.get("schema_name") or "")
+                or str(column.get("object_name") or "") != str(row.get("object_name") or "")
+            ):
+                continue
+            result.append(column)
+        return result
+
+    def resolve_columns(
+        row: Mapping[str, object], *, names: tuple[str, ...] = (),
+        ids: tuple[int, ...] = (), path: tuple[str, ...],
+    ) -> frozenset[int] | DataReadSafetyDecision:
+        available = object_columns(row)
+        resolved_ids: set[int] = set()
+        resolved_names: set[int] = set()
+        for requested_id in ids:
+            candidates = [
+                column for column in available
+                if _integer(column.get("column_id")) == requested_id
+            ]
+            if len(candidates) != 1:
+                return deny("PROJECTED_COLUMN_MISSING_OR_AMBIGUOUS", path)
+            resolved_ids.add(requested_id)
+        for name in names:
+            candidates = [
+                column for column in available
+                if str(column.get("column_name") or "") == name
+            ]
+            if len(candidates) != 1:
+                return deny("PROJECTED_COLUMN_MISSING_OR_AMBIGUOUS", path)
+            column_id = _integer(candidates[0].get("column_id"))
+            if column_id is None:
+                return deny("PROJECTED_COLUMN_ID_UNAVAILABLE", path)
+            resolved_names.add(column_id)
+        if resolved_ids and resolved_names and resolved_ids != resolved_names:
+            return deny("PROJECTED_COLUMN_IDENTITY_MISMATCH", path)
+        return frozenset(resolved_ids or resolved_names)
+
+    def computed_column_ids(
+        row: Mapping[str, object], *, path: tuple[str, ...],
+    ) -> frozenset[int] | DataReadSafetyDecision:
+        result: set[int] = set()
+        for column in object_columns(row):
+            value = column.get("is_computed")
+            if value in (None, ""):
+                return deny("COLUMN_COMPUTED_STATUS_UNPROVEN", path)
+            if _truthy(value):
+                column_id = _integer(column.get("column_id"))
+                if column_id is None:
+                    return deny("COMPUTED_COLUMN_ID_UNAVAILABLE", path)
+                result.add(column_id)
+        return frozenset(result)
+
+    def resolve_target(
+        dep: Mapping[str, object], path: tuple[str, ...],
+    ) -> tuple[dict[str, object], frozenset[int] | None] | DataReadSafetyDecision:
         server = str(dep.get("target_server") or "").strip()
         database = str(dep.get("target_database") or "").strip().strip("[]")
         if server:
@@ -178,14 +290,63 @@ def evaluate_data_read_safety(
         if reference_kind in {"FOUR_PART", "SYNONYM_EXTERNAL", *EXTERNAL_PRIMITIVES}:
             return deny("EXTERNAL_OR_PASS_THROUGH_DEPENDENCY", path)
         target_id = _integer(dep.get("referenced_id"))
-        candidates = by_id.get(target_id, []) if target_id is not None else by_name.get((str(dep.get("target_schema") or ""), str(dep.get("target_object") or "")), [])
+        target_schema = str(dep.get("target_schema") or "")
+        target_object = str(dep.get("target_object") or "")
+        candidates = (
+            by_id.get(target_id, []) if target_id is not None
+            else by_name.get((target_schema, target_object), [])
+        )
+        if target_schema:
+            candidates = [
+                row for row in candidates
+                if str(row.get("schema_name") or "") == target_schema
+            ]
+        if target_object:
+            candidates = [
+                row for row in candidates
+                if str(row.get("object_name") or "") == target_object
+            ]
         if len(candidates) != 1:
-            return deny("TARGET_OBJECT_MISSING_OR_AMBIGUOUS", path + (f"{dep.get('target_schema') or '?'}.{dep.get('target_object') or '?'}",))
-        return candidates[0]
+            return deny("TARGET_OBJECT_MISSING_OR_AMBIGUOUS", path + ("[UNRESOLVED_TARGET]",))
+        target = candidates[0]
+        if _kind(target) in TABLE_TYPES:
+            target_column_id = _integer(
+                dep.get("target_column_id")
+                if "target_column_id" in dep
+                else dep.get("referenced_minor_id")
+            )
+            target_column_name = str(dep.get("target_column") or "")
+            if target_column_id is not None and target_column_id > 0:
+                resolved = resolve_columns(
+                    target,
+                    names=(target_column_name,) if target_column_name else (),
+                    ids=(target_column_id,), path=path + (_label(target),),
+                )
+                if isinstance(resolved, DataReadSafetyDecision):
+                    return resolved
+                return target, resolved
+            if target_column_name:
+                resolved = resolve_columns(
+                    target, names=(target_column_name,), path=path + (_label(target),),
+                )
+                if isinstance(resolved, DataReadSafetyDecision):
+                    return resolved
+                return target, resolved
+            # Without minor-ID attribution, traverse every computed expression
+            # that the reference could evaluate rather than assuming it is safe.
+            computed = computed_column_ids(target, path=path + (_label(target),))
+            if isinstance(computed, DataReadSafetyDecision):
+                return computed
+            return target, computed
+        return target, None
 
-    def walk(row: dict[str, object], path: tuple[str, ...]) -> DataReadSafetyDecision | None:
+    def walk(
+        row: dict[str, object], path: tuple[str, ...],
+        relevant_columns: frozenset[int] | None,
+    ) -> DataReadSafetyDecision | None:
         nonlocal nodes_seen
-        node_key = identity(row)
+        column_key = None if relevant_columns is None else tuple(sorted(relevant_columns))
+        node_key = (identity(row), column_key)
         label = _label(row)
         node_path = path + (label,)
         if node_key in active:
@@ -225,31 +386,71 @@ def evaluate_data_read_safety(
             if len(candidates) != 1:
                 return deny("SYNONYM_TARGET_MISSING_OR_AMBIGUOUS", node_path + (".".join(parts),))
             active.add(node_key)
-            result = walk(candidates[0], node_path)
+            result = walk(candidates[0], node_path, relevant_columns)
             active.remove(node_key)
             if result:
                 return result
 
         source_id = _integer(row.get("object_id"))
-        matching = []
-        # Ordinary-table expression dependencies belong to computed columns.
-        # Data-read callers either omit those columns or skip them explicitly,
-        # so traversing them here would incorrectly reject the safe projection.
-        if kind in PROGRAMMABLE_TYPES:
-            for dep in dependency_rows:
-                dep_source_id = _integer(dep.get("source_object_id") or dep.get("referencing_id"))
-                if source_id is not None and dep_source_id is not None:
-                    if source_id == dep_source_id:
-                        matching.append(dep)
-                elif str(dep.get("source_schema") or "") == str(row.get("schema_name") or "") and str(dep.get("source_object") or "") == str(row.get("object_name") or ""):
+        matching: list[Mapping[str, object]] = []
+        for dep in dependency_rows:
+            dep_source_id = _integer(
+                dep.get("source_object_id") or dep.get("referencing_id")
+            )
+            same_source = (
+                source_id is not None and dep_source_id is not None
+                and source_id == dep_source_id
+            ) or (
+                (source_id is None or dep_source_id is None)
+                and str(dep.get("source_schema") or "") == str(row.get("schema_name") or "")
+                and str(dep.get("source_object") or "") == str(row.get("object_name") or "")
+            )
+            if not same_source:
+                continue
+            source_column_id = _integer(
+                dep.get("source_column_id")
+                if "source_column_id" in dep
+                else dep.get("referencing_minor_id")
+            )
+            if relevant_columns is None:
+                matching.append(dep)
+            elif not relevant_columns:
+                # COUNT_BIG(*) over a proven physical local table does not
+                # evaluate computed expressions. RLS is checked separately.
+                continue
+            elif kind in TABLE_TYPES:
+                if source_column_id is None or source_column_id == 0:
+                    return deny(
+                        "TABLE_EXPRESSION_COLUMN_ATTRIBUTION_INCOMPLETE", node_path,
+                    )
+                if source_column_id in relevant_columns:
                     matching.append(dep)
+            elif source_column_id in (None, 0) or source_column_id in relevant_columns:
+                matching.append(dep)
+
+        if kind in TABLE_TYPES and relevant_columns:
+            computed = computed_column_ids(row, path=node_path)
+            if isinstance(computed, DataReadSafetyDecision):
+                return computed
+            selected_computed = computed & relevant_columns
+            proven_computed = {
+                _integer(
+                    dep.get("source_column_id")
+                    if "source_column_id" in dep
+                    else dep.get("referencing_minor_id")
+                )
+                for dep in matching
+            }
+            if any(column_id not in proven_computed for column_id in selected_computed):
+                return deny("COMPUTED_COLUMN_DEPENDENCY_UNPROVEN", node_path)
         active.add(node_key)
         for dep in matching:
-            target = resolve_target(dep, node_path)
-            if isinstance(target, DataReadSafetyDecision):
+            resolved = resolve_target(dep, node_path)
+            if isinstance(resolved, DataReadSafetyDecision):
                 active.remove(node_key)
-                return target
-            result = walk(target, node_path)
+                return resolved
+            target, target_columns = resolved
+            result = walk(target, node_path, target_columns)
             if result:
                 active.remove(node_key)
                 return result
@@ -257,12 +458,38 @@ def evaluate_data_read_safety(
         visited.add(node_key)
         return None
 
-    denied = walk(root, ())
+    if proof_context is None:
+        root_columns: frozenset[int] | None = None
+    elif proof_context.count_only and not (
+        proof_context.referenced_columns or proof_context.column_ids
+    ):
+        root_columns = frozenset()
+    else:
+        resolved_root_columns = resolve_columns(
+            root,
+            names=proof_context.referenced_columns,
+            ids=proof_context.column_ids,
+            path=(_label(root),),
+        )
+        if isinstance(resolved_root_columns, DataReadSafetyDecision):
+            return resolved_root_columns
+        if not resolved_root_columns:
+            return deny("READ_PROOF_CONTEXT_HAS_NO_COLUMNS", (_label(root),))
+        for column in object_columns(root):
+            column_id = _integer(column.get("column_id"))
+            if column_id not in resolved_root_columns:
+                continue
+            if _truthy(column.get("is_hidden")):
+                return deny("HIDDEN_PROJECTED_COLUMN", (_label(root),))
+        root_columns = resolved_root_columns
+
+    denied = walk(root, (), root_columns)
     return denied or DataReadSafetyDecision(True, "ELIGIBLE_LOCAL_ONLY_DATA_READ", (), (_label(root),), evidence)
 
 
 def evaluate_run_data_read_safety(
     run: object, *, schema_name: str, object_name: str, object_type: str,
+    proof_context: DataReadProofContext,
 ) -> DataReadSafetyDecision:
     """Adapt a sequential run's discovered metadata to the reusable proof contract."""
     data = getattr(run, "data")
@@ -309,14 +536,23 @@ def evaluate_run_data_read_safety(
         static_references=data.get("static_references", ()),
         external_tables=external_tables,
         security_predicates=data.get("security_predicates", ()),
+        columns=data.get("columns", ()),
+        proof_context=proof_context,
         catalog_completeness={
-            name: complete(name)
-            for name in ("dependencies", "synonyms", "external_tables", "security_predicates")
+            "objects": all(
+                complete(name)
+                for name in ("tables", "views", "functions", "synonyms", "external_tables")
+            ),
+            "columns": complete("columns"),
+            **{
+                name: complete(name)
+                for name in ("dependencies", "synonyms", "external_tables", "security_predicates")
+            },
         },
     )
 
 
 __all__ = (
-    "DataReadSafetyDecision", "EXTERNAL_PRIMITIVES", "evaluate_data_read_safety",
-    "evaluate_run_data_read_safety",
+    "DataReadProofContext", "DataReadSafetyDecision", "EXTERNAL_PRIMITIVES",
+    "evaluate_data_read_safety", "evaluate_run_data_read_safety",
 )
