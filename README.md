@@ -4,16 +4,23 @@ A generic, strictly read-only SQL Server discovery and documentation engine with
 
 The v3 interface preserves the v2 discovery engine and evidence contract. It adds presentation and orchestration; it does not add arbitrary SQL, shell execution, stored-program execution, or database mutation.
 
-## Current v3.1.2 remediation status
+## Current v3.1.2 freeze status
 
 The v3.1.1 readiness declaration and its test, CI, and live-database evidence are
 historical. A later audit identified eight findings addressed by the active v3.1.2
 remediation candidate, package version `0.3.2`.
 
-The v3.1.2 candidate is **NOT READY TO FREEZE** until its remaining Windows CI,
-separately authorized live-database, smoke, and final fine-comb gates pass. Local
-offline results are recorded in `V3_1_2_REMEDIATION_REPORT.md`; they are not a claim
-about CI, a release, deployment, database change, or production maintenance window.
+The independent final fine-comb closed all 113 mandatory v3.1.2 acceptance
+criteria. **MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE.** Exact offline,
+Windows CI, separately authorized DB1/DB2, publication, regeneration, comparison
+and accepted limitation evidence is recorded in `V3_1_2_REMEDIATION_REPORT.md`.
+The recommendation becomes effective only when the bounded final documentation
+checkpoint passes Windows CI on its exact SHA.
+
+This is a source freeze recommendation, not authorization to merge, tag, release,
+deploy, publish runtime evidence, change a database, or schedule a production
+maintenance window. Historical and current `output/` and `git_export/` evidence
+remains private and ignored unless a separate reviewed publication is authorized.
 
 ## Install
 

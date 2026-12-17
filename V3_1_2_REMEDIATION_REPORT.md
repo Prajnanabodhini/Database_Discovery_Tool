@@ -2277,3 +2277,307 @@ only, with commit message
 Step 13 documentation gate: **PASS AND READY FOR THE AUTHORIZED
 DOCUMENTATION-ONLY CHECKPOINT**. The checkpoint remains distinct from final
 freeze, merge, tag, release and deployment decisions.
+
+## Prompt 17 independent final fine-comb and freeze gate
+
+Date: 2026-12-17. The owner explicitly started Prompt 17 after Prompts 00-16
+and the separate Step 13 documentation checkpoint passed. This audit made no
+database connection, runtime-evidence mutation, publication, Git write, merge,
+tag, release or deployment. It independently rechecked the repository rather
+than inheriting the earlier conclusion.
+
+### Executive pre-checkpoint verdict
+
+The technical, privacy, live and smoke evidence supports a freeze
+recommendation. One mandatory administrative gate is still open at this
+pre-checkpoint point: the final Prompt 17 governance/test/report delta is
+uncommitted and therefore has no exact-SHA Windows CI. Until an explicitly
+authorized final checkpoint is pushed and green, the authoritative verdict is:
+
+**MSSQL DOCUMENTATION TOOL v3.1.2 - NOT READY TO FREEZE**
+
+Blocking IDs are F04 and, transitively, F08. There is no unresolved product
+P0/P1/P2. If the bounded final checkpoint is authorized and its exact-SHA
+Windows/Python 3.11 workflow passes, these two administrative blockers close
+without another live database or smoke run because no production module has
+changed since their evidence was generated.
+
+### Candidate, baseline and complete corpus
+
+- Branch and committed head: `v3.1.1-hardening` at
+  `6d0e6179a2ef5d740a13b02c1515cb045fccb5e0`, equal to
+  `origin/v3.1.1-hardening` before this local finalization.
+- Formal reference baseline:
+  `7259de1ebfc32aee6b24105685de40fc7edcb760`.
+- Accepted tree-equivalent local baseline:
+  `3afe99bd8cc00b21b0b625c3ee735ba77f37f31c`. Connected GitHub comparison
+  freshly reported zero file differences between the formal and local
+  baselines; their difference is merge topology. The local baseline is an
+  ancestor of the candidate and is its merge base.
+- Committed baseline-to-head delta: 92 files, 8,680 additions and 366
+  deletions. The local Prompt 17 candidate changes only status documentation,
+  its regression and this report; production source is unchanged.
+- Tracked corpus: 248 files, 1,721,366 bytes and 31,098 text lines. Every
+  tracked file was byte-read with strict UTF-8 decoding; 248 were readable
+  text, zero were binary/non-UTF-8 and zero were unreadable.
+- Five prompt-pack directories remain present: the active-at-audit v3.1.2
+  pack and four historical generations. Historical prompts and reports remain
+  preserved. The active pack verified all 24 protected checksum entries.
+
+Every tracked file was mechanically read for encoding, inventory and static
+patterns. Semantic review was independently concentrated on the 92-file final
+delta, all public entry points, the eight owning source domains, their tests,
+CI, governance and private evidence controls. The audit does not falsely claim
+human line-by-line interpretation of every unchanged historical prose file.
+
+### Final changed-file inventory
+
+The exact 92 baseline-to-candidate paths are:
+
+```text
+OPERATOR_RUN_GUIDE.md
+Prompts/README.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/00_START_HERE.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/01_MASTER_REMEDIATION_PROMPT.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/02_BASELINE_AND_GUARDRAILS.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/03_RECURSIVE_EXTERNAL_DEPENDENCY_SAFETY.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/04_GIT_EXPORT_DERIVATIVE_DOCUMENT_PRIVACY.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/05_FAIL_CLOSED_MASKED_SAMPLE_EXPORTS.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/06_COMPARISON_EVIDENCE_AVAILABILITY.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/07_NATIVE_TYPE_PROFILING_EXTREMA.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/08_CONFIGURED_DATABASE_ALLOWLIST.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/09_PARTIAL_RUN_STATUS_AND_LIFECYCLE.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/10_EXCEPTION_SAFE_CONNECTION_LIFECYCLE.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/11_TARGETED_REGRESSION_SUITE.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/12_FULL_OFFLINE_SECURITY_REAUDIT.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/13_WINDOWS_CI_AND_CANDIDATE_GATE.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/14_LIVE_DB1_READONLY_VALIDATION.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/15_LIVE_DB2_READONLY_VALIDATION.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/16_EXPORT_REGENERATION_COMPARISON_SMOKE.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/17_FINAL_FINE_COMB_AND_FREEZE_GATE.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/ACCEPTANCE_MATRIX.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/DO_NOT_CHANGE_SCOPE.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/FINAL_FREEZE_CHECKLIST.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/IMPLEMENTATION_REPORT_TEMPLATE.md
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/PACK_CHECKSUMS.sha256
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/PACK_MANIFEST.json
+Prompts/SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack/SOURCE_FINDINGS_REFERENCE.md
+Prompts/V3_1_2_PROMPT_PACK_ERRATA.md
+README.md
+RUNTIME_OUTPUT_CONTRACT.md
+SAFETY_MODEL.md
+V3_1_2_REMEDIATION_REPORT.md
+V3_1_2_TEST_TRACEABILITY.md
+main.py
+pyproject.toml
+src/mssql_database_documenter/__init__.py
+src/mssql_database_documenter/cli.py
+src/mssql_database_documenter/comparison/availability.py
+src/mssql_database_documenter/comparison/diff.py
+src/mssql_database_documenter/comparison/engine.py
+src/mssql_database_documenter/comparison/exporters.py
+src/mssql_database_documenter/comparison/loaders.py
+src/mssql_database_documenter/config.py
+src/mssql_database_documenter/connection.py
+src/mssql_database_documenter/contracts.py
+src/mssql_database_documenter/evidence_safety.py
+src/mssql_database_documenter/fullrun.py
+src/mssql_database_documenter/git_export.py
+src/mssql_database_documenter/inventory.py
+src/mssql_database_documenter/lifecycle.py
+src/mssql_database_documenter/profiling/__init__.py
+src/mssql_database_documenter/profiling/extrema.py
+src/mssql_database_documenter/profiling/read_safety.py
+src/mssql_database_documenter/profiling/sampler.py
+src/mssql_database_documenter/profiling/stages.py
+src/mssql_database_documenter/programmable_queries.py
+src/mssql_database_documenter/publication_contract.py
+src/mssql_database_documenter/queries.py
+src/mssql_database_documenter/redaction.py
+src/mssql_database_documenter/relationships/stages.py
+src/mssql_database_documenter/reporting/stages.py
+src/mssql_database_documenter/web/api.py
+src/mssql_database_documenter/web/compare_api.py
+src/mssql_database_documenter/web/job_manager.py
+src/mssql_database_documenter/web/static/js/compare.js
+src/mssql_database_documenter/web/static/js/dashboard.js
+src/mssql_database_documenter/web/templates/browser.html
+src/mssql_database_documenter/web/templates/compare.html
+src/mssql_database_documenter/web/templates/dashboard.html
+src/mssql_database_documenter/web/templates/help.html
+src/mssql_database_documenter/web/templates/run_detail.html
+tests/test_cli_report_semantics.py
+tests/test_comparison.py
+tests/test_config.py
+tests/test_connection_lifecycle.py
+tests/test_database_allowlist.py
+tests/test_evidence_safety.py
+tests/test_file_browser.py
+tests/test_fullrun.py
+tests/test_fullrun_characterization.py
+tests/test_git_export_policy.py
+tests/test_inventory.py
+tests/test_metadata_completeness.py
+tests/test_mode_policy.py
+tests/test_path_containment.py
+tests/test_profiling_extrema.py
+tests/test_read_safety.py
+tests/test_remediation_traceability.py
+tests/test_run_lifecycle.py
+tests/test_runtime_self_test.py
+tests/test_sampler.py
+tests/test_web_app.py
+```
+
+### Independent finding closure
+
+| Finding | Priority | Owning implementation | Permanent regression evidence | Final disposition |
+|---|---|---|---|---|
+| A-01 | P1 | `profiling/read_safety.py:94`, run adapter at line 264 and guarded sampler/full-run callers | `test_read_safety.py:55,80,152,247`; sampler/source SQL checks | CLOSED - recursive local proof and all opaque/remote/indirect surfaces fail closed before a driver call; S01-S10 PASS |
+| A-02 | P1 | `git_export.py:137,461`, `evidence_safety.py:92`, positive publication contract | `test_git_export_policy.py:400,444,521,584` plus four independently re-audited real derivatives | CLOSED - every representation is contracted, transformed/omitted, independently verified and atomically published; P01-P09 PASS |
+| A-03 | P1 | `git_export.py:217`, publication verifier | `test_git_export_policy.py:668,741,758,773` | CLOSED - every nonempty masked-only cell is transformed and malformed/unknown/provenance cases fail closed; P10-P15 PASS |
+| A-04 | P2 | `comparison/availability.py:17,123,159`, `comparison/engine.py:168,208` | `test_comparison.py:148,286,360,383` and real two/three-run exports | CLOSED - unavailable evidence cannot become false absence; intervals, filters and exports reconcile; C01-C09 PASS |
+| A-05 | P2 | `profiling/extrema.py:23,40,84,109,119` | `test_profiling_extrema.py:53,68,125,140,201` | CLOSED - native extrema precede serialization, unsupported/null/history semantics are explicit and bounded; D01-D06 PASS |
+| A-06 | P2 | canonical validation/selection in `config.py:67,78,86`, CLI/Web/connection boundaries | `test_database_allowlist.py:18,100,125,145` | CLOSED - configured exact identity is enforced before output/connection and offline operation remains usable; L01-L05 PASS |
+| A-07 | P2 | `lifecycle.py:44,68,88,220` and registry/reporting consumers | `test_run_lifecycle.py:52,65,140,170,182` | CLOSED - full/staged/inventory status and coverage cannot overstate partial, failed or cancelled work; R01-R08 PASS |
+| A-08 | P2 | immediate cleanup protection in `connection.py:86` | `test_connection_lifecycle.py:73,89,104,120,225,255,271` | CLOSED - rollback/close independence, primary-error preservation and truthful caller failure are verified; X01-X06 PASS |
+
+No new material safety/correctness defect was reproduced. Static review found
+one `pyodbc.connect` site, a single final guarded cursor-execution boundary,
+denied `executemany`, no mutation token in the registered SQL, no arbitrary
+SQL endpoint, `shell=True`, `os.system`, Python `eval`/`exec`, stored-program
+or Agent invocation, or external-system traversal path.
+
+### Per-prompt ledger
+
+| Prompt | Final evidence | Status |
+|---|---|---|
+| 00-02 | Authority/baseline/corpus/findings B01-B06 | PASS |
+| 03 | Recursive read-safety S01-S10, including corrected RLS catalogue contract | PASS |
+| 04-05 | Publication/privacy P01-P15 | PASS |
+| 06 | Evidence availability/comparison C01-C09 | PASS |
+| 07 | Native extrema D01-D06 | PASS |
+| 08 | Configured allowlist L01-L05 | PASS |
+| 09 | Truthful lifecycle R01-R08 | PASS |
+| 10 | Exception-safe connection X01-X06 | PASS |
+| 11 | Targeted regressions T01-T05 | PASS |
+| 12 | Complete offline/security T06-T12 and G01-G06 | PASS |
+| 13 | Exact-candidate Windows CI T13-T16 | PASS |
+| 14 | Separately authorized DB1 V01-V06, including accepted bounded-profile limitation | PASS |
+| 15 | Independently authorized DB2 V07-V10, including accepted bounded-profile limitation and DB1 preservation | PASS |
+| 16 | Real exports/regeneration/two/three-run comparison V11-V17 | PASS |
+| 17 | Fine-comb F01-F09 | BLOCKED only on final checkpoint/CI (F04/F08) |
+
+### Commit and authorization audit
+
+| SHA | Scope and traceability | Evidence |
+|---|---|---|
+| `4b4245fe5c93d94d5e8f084f7ade72e1e7ac818b` | Authorized grouped implementation checkpoint; 91 files, +6,502/-368, covering A-01-A-08, docs, pack and tests | Exact-SHA run `49288152054` passed. Grouping reduces per-prompt commit granularity, but `V3_1_2_TEST_TRACEABILITY.md`, prompt report sections and tests retain acceptance-level traceability. |
+| `a4e780dfc24d35a987d51102fc68441d5da73fcd` | Documentation-only CI record | Report only; no source/test hidden. |
+| `0d146b04594262d22abd57ff4e50d802cd1233cf` | Authorized focused RLS catalogue correction, governance errata/report and four affected test/source files | Red-to-green RLS proof; exact-SHA run `49404348146` passed. |
+| `7e9c7c402a532f2558eee65a890d0ba7a42e1b5c` | Documentation-only corrected CI record | Report only; run `49404770114` passed. |
+| `c710aedd27fe56b768876de71da2a96061520dcb` | Authorized export-boundary durability/placeholder correction, permanent regressions and report | Local 277/2/359; exact-SHA run `49675004029`, job `153008943756`, passed 279/359. |
+| `6d0e6179a2ef5d740a13b02c1515cb045fccb5e0` | Authorized Step 13 documentation-only checkpoint | Report only; exact-SHA run `49922411817`, job `153864244845`, passed 279/359. |
+
+No documentation-only commit contains production or test changes. No history
+rewrite, merge, tag, release or deployment occurred. The initial grouped
+implementation commit is a disclosed traceability limitation rather than a
+fabricated per-prompt history.
+
+### Final offline, CI and protected-boundary evidence
+
+- Fresh Prompt 17 complete offline gate: **277 passed, 2 skipped and 359
+  subtests passed** in 18.27 seconds. The two skips are the existing local
+  Windows-identity symlink-creation limitations; focused path coverage passed
+  11 tests and three subtests, and junction/reparse coverage remained active.
+- Fixed-argv self-test: PASS with the same 277/2/359 scope,
+  `connection_attempted=false` and `output_or_export_created=false`.
+- Compile/import/app: PASS using a validated temporary pycache after the
+  sandbox denied writes to old ignored repository pycache files; 22 routes
+  constructed lazily. Both help surfaces passed.
+- Dry-run: PASS, 37/37 registered statements safe, zero connection attempt.
+  `pip check` found no broken dependency.
+- Current committed documentation head `6d0e617...` remains green in run
+  `49922411817`; every required Windows/Python 3.11 step passed and the job
+  reported 279 passed and 359 subtests. The local Prompt 17 status/test/report
+  delta still requires its own exact-SHA run before F04 can pass.
+- Version identity is `0.3.2` in `pyproject.toml`, the package module and the
+  installed editable distribution. Six tracked JSON files and the tracked TOML
+  parsed. Prompt checksums remain 24/24.
+
+### Independent live and smoke evidence review
+
+No Prompt 17 database connection was opened. The six final private DB1/DB2
+runs were re-read and all 4,882 checksum entries independently rehashed:
+
+| Target/mode | Status | Coverage | Files/checksums | Audit |
+|---|---|---:|---:|---|
+| DB1 metadata | COMPLETED | 20/20 | 163 / 162 | PASS, zero violations |
+| DB1 metadata+logic | COMPLETED | 20/20 | 990 / 989 | PASS, zero violations |
+| DB1 safe-profile | COMPLETED_WITH_WARNINGS | 20/20 | 1,064 / 1,063 | PASS; one accepted inaccessible view sample |
+| DB2 metadata | COMPLETED | 20/20 | 274 / 273 | PASS, zero violations |
+| DB2 metadata+logic | COMPLETED | 20/20 | 1,106 / 1,105 | PASS, zero violations |
+| DB2 safe-profile | COMPLETED_WITH_WARNINGS | 20/20 | 1,291 / 1,290 | PASS; one accepted inaccessible view sample |
+
+Both accepted warnings are the pre-existing `paymode` view-binding defect;
+the affected object is truthfully inaccessible rather than claimed sampled.
+No schema repair, fixture, permission change or threshold increase occurred.
+
+All four final real DB1/DB2 derivatives under `exclude + aggregate_only` and
+`exclude + mask_unknown_text` were independently rerun through
+`audit_run_evidence`: each contained 14 published files, required human review,
+recorded source mutation false and passed all 12 checks with zero violations.
+The latest three real regenerations each contained four files, verified three
+checksum entries, recorded no connection and no canonical source mutation.
+The four final real three-run comparison exports each loaded three runs and 46
+categories, had 11,886 JSON rows matching 11,886 CSV rows, contained A-to-B,
+B-to-C and A-to-C evidence, no script and zero warning. Source hashes were
+unchanged as recorded in Prompt 16. Synthetic four-policy/tamper and three-run
+edge cases remain green in the full suite.
+
+### Privacy, artifacts and residual limitations
+
+- Zero tracked/staged `.env`, output/export root, SQL Server data/backup,
+  credential or publication-evidence file; zero staged files.
+- Exact configured server/credential values produced zero tracked-corpus hits.
+  Private-key, AWS-key, GitHub-token and raw-password assignment scans were
+  clean. The unrelated `.vscode/` directory remains untracked/excluded.
+- Historical private evidence remains ignored. One old diagnostic ACL probe
+  directory is unreadable to the current identity; it is not a selected source
+  or final derivative. The corrected final four derivatives independently pass
+  cross-process readability and audit.
+- Full-readonly was not exercised live and remains a separately authorized
+  operational mode, not a required remediation test.
+- The databases report writable, so application read-only intent is not a
+  permission boundary; the accepted validations used the approved
+  least-privilege identity plus SQL validation, rollback and close controls.
+- Local symlink creation remains unavailable to this Windows identity; two
+  tests skip for that explicit reason. Windows CI ran the full 279-test scope.
+- Pseudonymization is not anonymization and Git export always requires human
+  review. No private evidence is approved for public sharing by this verdict.
+
+### Acceptance F01-F09 pre-checkpoint reconciliation
+
+| ID | Independent evidence | Status |
+|---|---|---|
+| F01 | Actual head/upstream/baseline/merge base, complete 248-file corpus and 92-file final delta were independently enumerated and reviewed with limitations above. | PASS |
+| F02 | A-01-A-08 are closed with current source/test/live evidence and no unresolved P0/P1/P2. | PASS |
+| F03 | Six actual commits, file scopes, CI and authorizations are recorded; grouped implementation traceability is explicitly disclosed. | PASS |
+| F04 | Fresh complete suite/self-test pass and committed head CI is green, but the final Prompt 17 governance/test/report delta is uncommitted and has no exact-SHA CI. | **BLOCKED - FINAL CHECKPOINT CI REQUIRED** |
+| F05 | DB1, DB2 and Prompt 16 real/synthetic smoke evidence remains valid because Prompt 17 changes no production module. | PASS |
+| F06 | Tracked/staged artifact and secret scans are clear; no unauthorized mutation/publication occurred. | PASS |
+| F07 | Version, docs, prompt authority, structured files and 24 protected prompt checksums verify; final status wording and its regression are locally corrected. | PASS |
+| F08 | All 104 earlier IDs reconcile PASS, but all 113 cannot pass until F04 closes. | **BLOCKED BY F04** |
+| F09 | The current NOT READY verdict is truthful; merge/tag/release/deploy/publication remain separately unauthorized. | PASS |
+
+Pre-checkpoint acceptance totals are **111 PASS, 2 BLOCKED and 0 FAIL** across
+all 113 mandatory IDs. The exact action needed is an owner-authorized bounded
+checkpoint containing only `README.md`, `OPERATOR_RUN_GUIDE.md`,
+`Prompts/README.md`, `tests/test_config.py` and this report, followed by push
+and exact-SHA Windows/Python 3.11 CI. If green, append the exact checkpoint/run
+closure and change F04/F08 plus the executive verdict to PASS/READY in a final
+documentation-only record. No live database or smoke rerun is required unless
+production source changes.
+
+**STOP. No Git write, merge, tag, release, deployment, data publication or
+database operation is authorized by this audit.**

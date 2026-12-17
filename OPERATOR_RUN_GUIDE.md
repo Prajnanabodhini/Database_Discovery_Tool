@@ -25,17 +25,22 @@ The browser opens `http://127.0.0.1:8765/` by default. The application rejects a
 non-loopback `WEB_HOST`; do not expose it to a network interface without a separate
 security review.
 
-## Current v3.1.2 remediation status
+## Current v3.1.2 freeze status
 
 The v3.1.1 validation, Windows CI, and live-database results from 2026-09-07 are
 historical evidence for that candidate. They do not certify the later v3.1.2
 remediation candidate, package version `0.3.2`.
 
-The v3.1.2 candidate is **NOT READY TO FREEZE**. Its offline remediation gates are
-recorded in `V3_1_2_REMEDIATION_REPORT.md`; Windows CI, separately authorized live
-DB1/DB2 checks, export/regeneration/comparison smoke, and the final fine-comb gate
-remain distinct later approvals. No tag, release, deployment, database change, or
-production maintenance window has been created.
+The independent final fine-comb closed all 113 mandatory v3.1.2 acceptance
+criteria. **MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE.** The exact offline,
+Windows CI, separately authorized DB1/DB2, export/regeneration/comparison and
+accepted limitation evidence is recorded in `V3_1_2_REMEDIATION_REPORT.md`.
+The recommendation becomes effective only when the bounded final documentation
+checkpoint passes Windows CI on its exact SHA.
+
+This verdict recommends freezing the reviewed source only. It does not authorize a
+merge, tag, release, deployment, database change, data publication or production
+maintenance window. Those remain separate owner-controlled operations.
 
 Historical runtime evidence remains private local evidence. Do not edit, share, or
 export it merely because a newer source candidate exists. Full-readonly live testing

@@ -14,18 +14,20 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(project["project"]["version"], __version__)
         self.assertEqual(importlib.metadata.version("mssql-database-documenter"), __version__)
 
-    def test_v312_docs_and_prompt_authority_do_not_reassert_historical_freeze(self) -> None:
+    def test_v312_docs_and_prompt_authority_record_completed_freeze_gate(self) -> None:
         root = Path(__file__).parents[1]
         for relative in ("README.md", "OPERATOR_RUN_GUIDE.md"):
             with self.subTest(path=relative):
                 text = (root / relative).read_text(encoding="utf-8")
-                self.assertIn("Current v3.1.2 remediation status", text)
-                self.assertIn("NOT READY TO FREEZE", text)
+                self.assertIn("Current v3.1.2 freeze status", text)
+                self.assertIn("MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE", text)
+                self.assertNotIn("NOT READY TO FREEZE", text)
                 self.assertIn("`0.3.2`", text)
                 self.assertNotIn("Current v3.1.1", text)
         authority = (root / "Prompts" / "README.md").read_text(encoding="utf-8")
         self.assertIn("SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack", authority)
-        self.assertIn("ACTIVE / SEQUENTIAL EXECUTION IN PROGRESS", authority)
+        self.assertIn("EXECUTED / HISTORICAL", authority)
+        self.assertNotIn("ACTIVE / SEQUENTIAL EXECUTION IN PROGRESS", authority)
         for relative in ("RUNTIME_OUTPUT_CONTRACT.md", "SAFETY_MODEL.md"):
             self.assertIn("`0.3.2`", (root / relative).read_text(encoding="utf-8"))
 

@@ -6,7 +6,7 @@ source or retained historical evidence.
 
 | Prompt set | Status | Can be executed now? |
 |---|---|---|
-| `SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack` | ACTIVE / SEQUENTIAL EXECUTION IN PROGRESS | Yes, only with explicit per-prompt owner authorization |
+| `SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack` | EXECUTED / HISTORICAL | No |
 | `MSSQL_DB_Documentation_Prompt` | HISTORICAL | No |
 | `REPAIR_AND_LAYMAN_UI_IMPLEMENTATION_PLAN.md` | EXECUTED / HISTORICAL IMPLEMENTATION PLAN | No |
 | `SchoolERP_MSSQL_Documenter_v3_WebUI_Prompt_Pack` | HISTORICAL / SUPERSEDED | No |
@@ -19,9 +19,12 @@ instructions. Keep them for provenance and auditability; do not delete them.
 They must not be used to revert the current implementation to an earlier
 prompt generation's architecture or behavior.
 
-The v3.1.2 remediation pack is the current authority for findings A-01 through A-08.
-It remains active until its sequential gates and final freeze decision are complete;
-earlier prompt generations remain historical and cannot override its protected scope.
+The v3.1.2 remediation pack completed its sequential gates and independent final
+fine-comb. It is retained as executed historical specification and evidence for
+findings A-01 through A-08; it is not a currently executable instruction source.
+The freeze recommendation and accepted limitations are recorded in
+`V3_1_2_REMEDIATION_REPORT.md`. Earlier prompt generations likewise remain
+historical and cannot override the implemented protected scope.
 
 Two numbering cross-reference mistakes in the checksum-protected
 `00_START_HERE.md` are clarified by
