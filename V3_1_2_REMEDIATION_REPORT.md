@@ -2581,3 +2581,45 @@ production source changes.
 
 **STOP. No Git write, merge, tag, release, deployment, data publication or
 database operation is authorized by this audit.**
+
+### Prompt 17 exact-SHA checkpoint closure
+
+The owner explicitly authorized the bounded five-file final-audit checkpoint.
+Commit `2ae82f39a8dff434fcef15f70dd6af3a41a98afb`, message
+`docs: record v3.1.2 final audit and freeze recommendation`, contains exactly:
+
+- `README.md`;
+- `OPERATOR_RUN_GUIDE.md`;
+- `Prompts/README.md`;
+- `tests/test_config.py`; and
+- this report.
+
+No production module, workflow, prompt-pack byte, runtime evidence or private
+configuration changed. The commit was fast-forward pushed to
+`origin/v3.1.1-hardening`.
+
+GitHub Actions run `49973984121`, job `154038820963`,
+`Windows / Python 3.11 / offline`, completed successfully on that exact SHA.
+Checkout, Python setup, clean offline starting-state assertion, dependency
+installation, compile/import sanity, the non-live regression suite, final
+no-runtime-root assertion and every post step passed. The job log reports
+**279 passed and 359 subtests passed** in 5.58 seconds.
+
+Accordingly:
+
+| ID | Final closure evidence | Status |
+|---|---|---|
+| F04 | Fresh local 277/2/359, self-test, compile/import/dry-run and exact final-audit checkpoint Windows CI are green. | PASS |
+| F08 | All 113 mandatory acceptance IDs now reconcile individually to PASS; accepted limitations remain disclosed. | PASS |
+| F09 | Freeze verdict below is truthful; merge, tag, release, deploy and publication remain separate future authorizations. | PASS |
+
+Final acceptance totals are **113 PASS, 0 BLOCKED and 0 FAIL**.
+
+**MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE**
+
+This is a freeze recommendation for the reviewed source and evidence contract.
+It is not authorization to merge, tag, release, deploy, publish local evidence,
+change either database or schedule a production maintenance window. Those
+operations require distinct owner review and authorization.
+
+Prompt 17 / F01-F09 and all prior mandatory IDs: **PASS**. **STOP.**
