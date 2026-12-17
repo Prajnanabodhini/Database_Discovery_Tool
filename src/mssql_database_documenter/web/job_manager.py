@@ -77,7 +77,7 @@ class JobManager:
                 if job.cancel_event.is_set() or exc.__class__.__name__ == "DiscoveryCancelled": job.status = "CANCELLED"
                 else:
                     job.status = "FAILED"
-                    job.error = redact_text(f"{type(exc).__name__}: {exc}", sensitive_values=self._sensitive_values)
+                    job.error = f"{type(exc).__name__}: {redact_text(exc, sensitive_values=self._sensitive_values)}"
                     self._log(job, job.error)
             finally:
                 job.finished_utc = datetime.now(timezone.utc).isoformat(); self._log(job, f"Finished with status {job.status}")

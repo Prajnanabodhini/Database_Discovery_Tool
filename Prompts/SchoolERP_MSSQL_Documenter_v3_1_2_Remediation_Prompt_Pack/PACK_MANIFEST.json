@@ -1,0 +1,101 @@
+{
+  "pack_name": "SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack",
+  "product_release_target": "v3.1.2",
+  "proposed_package_version": "0.3.2",
+  "reference_repository": "Prajnanabodhini/Database_Discovery_Tool",
+  "reference_baseline_sha": "7259de1ebfc32aee6b24105685de40fc7edcb760",
+  "status": "implementation specification; not executed",
+  "execution_order": [
+    "00_START_HERE.md",
+    "01_MASTER_REMEDIATION_PROMPT.md",
+    "02_BASELINE_AND_GUARDRAILS.md",
+    "03_RECURSIVE_EXTERNAL_DEPENDENCY_SAFETY.md",
+    "04_GIT_EXPORT_DERIVATIVE_DOCUMENT_PRIVACY.md",
+    "05_FAIL_CLOSED_MASKED_SAMPLE_EXPORTS.md",
+    "06_COMPARISON_EVIDENCE_AVAILABILITY.md",
+    "07_NATIVE_TYPE_PROFILING_EXTREMA.md",
+    "08_CONFIGURED_DATABASE_ALLOWLIST.md",
+    "09_PARTIAL_RUN_STATUS_AND_LIFECYCLE.md",
+    "10_EXCEPTION_SAFE_CONNECTION_LIFECYCLE.md",
+    "11_TARGETED_REGRESSION_SUITE.md",
+    "12_FULL_OFFLINE_SECURITY_REAUDIT.md",
+    "13_WINDOWS_CI_AND_CANDIDATE_GATE.md",
+    "14_LIVE_DB1_READONLY_VALIDATION.md",
+    "15_LIVE_DB2_READONLY_VALIDATION.md",
+    "16_EXPORT_REGENERATION_COMPARISON_SMOKE.md",
+    "17_FINAL_FINE_COMB_AND_FREEZE_GATE.md"
+  ],
+  "findings": [
+    {
+      "id": "A-01",
+      "priority": "P1",
+      "prompt": "03"
+    },
+    {
+      "id": "A-02",
+      "priority": "P1",
+      "prompt": "04"
+    },
+    {
+      "id": "A-03",
+      "priority": "P1",
+      "prompt": "05"
+    },
+    {
+      "id": "A-04",
+      "priority": "P2",
+      "prompt": "06"
+    },
+    {
+      "id": "A-05",
+      "priority": "P2",
+      "prompt": "07"
+    },
+    {
+      "id": "A-06",
+      "priority": "P2",
+      "prompt": "08"
+    },
+    {
+      "id": "A-07",
+      "priority": "P2",
+      "prompt": "09"
+    },
+    {
+      "id": "A-08",
+      "priority": "P2",
+      "prompt": "10"
+    }
+  ],
+  "acceptance_criteria_count": 113,
+  "file_count_including_manifest_and_checksums": 25,
+  "checksum_scope": "All pack files including manifest, excluding PACK_CHECKSUMS.sha256 itself. SHA-256 of exact UTF-8 file bytes.",
+  "files": [
+    "00_START_HERE.md",
+    "01_MASTER_REMEDIATION_PROMPT.md",
+    "02_BASELINE_AND_GUARDRAILS.md",
+    "03_RECURSIVE_EXTERNAL_DEPENDENCY_SAFETY.md",
+    "04_GIT_EXPORT_DERIVATIVE_DOCUMENT_PRIVACY.md",
+    "05_FAIL_CLOSED_MASKED_SAMPLE_EXPORTS.md",
+    "06_COMPARISON_EVIDENCE_AVAILABILITY.md",
+    "07_NATIVE_TYPE_PROFILING_EXTREMA.md",
+    "08_CONFIGURED_DATABASE_ALLOWLIST.md",
+    "09_PARTIAL_RUN_STATUS_AND_LIFECYCLE.md",
+    "10_EXCEPTION_SAFE_CONNECTION_LIFECYCLE.md",
+    "11_TARGETED_REGRESSION_SUITE.md",
+    "12_FULL_OFFLINE_SECURITY_REAUDIT.md",
+    "13_WINDOWS_CI_AND_CANDIDATE_GATE.md",
+    "14_LIVE_DB1_READONLY_VALIDATION.md",
+    "15_LIVE_DB2_READONLY_VALIDATION.md",
+    "16_EXPORT_REGENERATION_COMPARISON_SMOKE.md",
+    "17_FINAL_FINE_COMB_AND_FREEZE_GATE.md",
+    "ACCEPTANCE_MATRIX.md",
+    "DO_NOT_CHANGE_SCOPE.md",
+    "FINAL_FREEZE_CHECKLIST.md",
+    "IMPLEMENTATION_REPORT_TEMPLATE.md",
+    "SOURCE_FINDINGS_REFERENCE.md",
+    "PACK_MANIFEST.json",
+    "PACK_CHECKSUMS.sha256"
+  ],
+  "authorization": "Read-only baseline by default; Git writes require explicit authorization; separate DB1 and DB2 live authorizations; no publication/merge/tag/deploy."
+}

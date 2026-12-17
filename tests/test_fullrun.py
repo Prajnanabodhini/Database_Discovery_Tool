@@ -25,7 +25,7 @@ class FullRunTests(unittest.TestCase):
                 validate_read_only_sql(query.sql)
 
     def test_comprehensive_discovery_capability_matrix_is_backed_by_artifacts(self) -> None:
-        expected = {"server_database_metadata", "schemas", "tables_columns", "keys_relationships", "constraints_indexes", "storage_rows_shapes", "profiles_samples", "programmable_objects", "synonyms_sequences", "computed_columns_extended_properties", "agent_jobs", "dependencies_lineage", "pipelines_external_references", "cardinality_orphans", "quality_classification_duplicates", "high_connectivity", "manifests_checksums_errors", "database_storage_layout", "partitioning_compression", "types_statistics", "fulltext_change_features", "database_scoped_features", "optional_security_metadata"}
+        expected = {"server_database_metadata", "schemas", "tables_columns", "keys_relationships", "constraints_indexes", "storage_rows_shapes", "profiles_samples", "programmable_objects", "synonyms_sequences", "computed_columns_extended_properties", "agent_jobs", "dependencies_lineage", "pipelines_external_references", "cardinality_orphans", "quality_classification_duplicates", "high_connectivity", "manifests_checksums_errors", "database_storage_layout", "partitioning_compression", "types_statistics", "fulltext_change_features", "database_scoped_features", "optional_security_metadata", "external_and_rls_read_safety"}
         self.assertEqual(set(DISCOVERY_CAPABILITY_MATRIX), expected)
         artifacts = set(REQUIRED_OUTPUTS) | set(EXTRA_OUTPUTS)
         for capability, names in DISCOVERY_CAPABILITY_MATRIX.items():
@@ -77,6 +77,9 @@ class FullRunTests(unittest.TestCase):
                 "columns": [{"schema_name": "dbo", "object_name": "Person", "column_name": "EmailAddress", "data_type": "nvarchar", "object_type": "USER_TABLE", "is_computed": False, "column_id": 1}],
                 "table_sizes": [{"schema_name": "dbo", "object_name": "Person", "row_count": 1}],
                 "extended_properties": [],
+                "tables": [{"schema_name": "dbo", "object_name": "Person", "object_id": 1}],
+                "dependencies": [], "synonyms": [], "external_tables": [],
+                "security_predicates": [],
             }
             run.fetch_dynamic = MagicMock(return_value=[{"total_rows": 1, "non_null_count": 1, "distinct_count": None, "minimum_value": "person@example.test", "maximum_value": "person@example.test", "empty_string_count": 0, "whitespace_string_count": 0, "minimum_length": 19, "maximum_length": 19}])
             run.prompt07_profile()
@@ -206,6 +209,29 @@ class FullRunTests(unittest.TestCase):
             summary = json.loads((run.root / "00_Run_Metadata" / "run_summary.json").read_text(encoding="utf-8"))
             self.assertEqual(summary["status"], "CANCELLED")
             self.assertTrue((run.root / "00_Run_Metadata" / "manifest.json").is_file())
+            availability = json.loads((run.root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").read_text(encoding="utf-8"))
+            self.assertEqual(availability["categories"]["views"]["state"], "NOT_STARTED")
+
+    def test_synthetic_fullrun_placeholder_retains_skipped_category_provenance(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run = SequentialRun(
+                Settings(server="sql01", databases=("School",), output_root=Path(directory) / "output", discovery_mode="metadata"),
+                "School",
+            )
+            run.root.mkdir(parents=True, exist_ok=True)
+            run.status = [
+                {"prompt": "04", "stage": "metadata", "status": "PASS"},
+                {"prompt": "05", "stage": "programmable_objects", "status": "SKIPPED_BY_MODE", "reason": "DISCOVERY_MODE=metadata"},
+            ]
+            run._ensure_contract_files()
+            run._snapshot_integrity()
+
+            self.assertTrue((run.root / "08_Views" / "VIEW_CATALOGUE.csv").is_file())
+            availability = json.loads((run.root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").read_text(encoding="utf-8"))
+            view = availability["categories"]["views"]
+            self.assertEqual(view["state"], "SKIPPED_BY_MODE")
+            self.assertFalse(view["absence_supported"])
+            self.assertEqual(view["provenance"], "manifest-stage")
 
     def test_multi_database_runner_is_strictly_sequential_in_configured_order(self) -> None:
         settings = Settings(server="sql01", databases=("First", "Second"))

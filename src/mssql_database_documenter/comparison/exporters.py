@@ -83,7 +83,7 @@ def _static_html(result: dict[str, Any]) -> str:
     sections = []
     interval_columns = ["A_TO_B"] + (["B_TO_C", "A_TO_C"] if "C" in labels else [])
     for category, payload in result.get("categories", {}).items():
-        headers = ["Identity", "Primary status", "Timeline events"]
+        headers = ["Identity", "Primary status", "Timeline events", "Availability evidence"]
         headers.extend(f"Run {label}" for label in labels)
         headers.extend(name.replace("_TO_", "→") for name in interval_columns)
         headers.extend(("Numeric values/deltas", "Definition sources/diffs"))
@@ -94,6 +94,7 @@ def _static_html(result: dict[str, Any]) -> str:
                 _pre(row.get("identity", {})),
                 f"<strong>{_escaped(row.get('status', 'UNKNOWN'))}</strong>",
                 _pre(row.get("timeline_events", [])),
+                _pre(row.get("availability", {})),
             ]
             cells.extend(_pre((row.get("runs") or {}).get(label)) for label in labels)
             cells.extend(
@@ -105,9 +106,9 @@ def _static_html(result: dict[str, Any]) -> str:
             body.append("<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
         if not body:
             body.append(f"<tr><td colspan='{len(headers)}'>No comparison rows in this category.</td></tr>")
-        availability = ", ".join(
-            f"{label}={'available' if available else 'unavailable'}"
-            for label, available in payload.get("availability", {}).items()
+        availability = "; ".join(
+            f"{label}={item.get('state', 'UNKNOWN')} ({item.get('reason', '')})"
+            for label, item in payload.get("availability_evidence", {}).items()
         )
         sections.append(
             f"<section><h2>{_escaped(category)}</h2>"
@@ -149,10 +150,10 @@ def export_comparison(result: dict[str, Any], output_root: Path, *, fixed_names:
     html_path = destination / f"{stem}.html"
     json_path.write_text(json.dumps(result, indent=2, default=str) + "\n", encoding="utf-8")
     with csv_path.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=("category", "status", "identity", "timeline_events", "intervals", "runs", "numeric_deltas", "definitions", "definition_diffs"))
+        writer = csv.DictWriter(handle, fieldnames=("category", "status", "category_availability", "row_availability", "pair_availability", "identity", "timeline_events", "intervals", "runs", "numeric_deltas", "definitions", "definition_diffs"))
         writer.writeheader()
         for category, payload in result["categories"].items():
             for row in payload["rows"]:
-                writer.writerow({"category": category, "status": row["status"], "identity": json.dumps(row["identity"], sort_keys=True), "timeline_events": json.dumps(row.get("timeline_events", []), sort_keys=True), "intervals": json.dumps(row["intervals"], sort_keys=True), "runs": json.dumps(row["runs"], sort_keys=True), "numeric_deltas": json.dumps(row.get("numeric_deltas", {}), sort_keys=True), "definitions": json.dumps(row.get("definitions", {}), sort_keys=True), "definition_diffs": json.dumps(row.get("definition_diffs", {}), sort_keys=True)})
+                writer.writerow({"category": category, "status": row["status"], "category_availability": json.dumps(payload.get("availability_evidence", {}), sort_keys=True), "row_availability": json.dumps(row.get("availability", {}), sort_keys=True), "pair_availability": json.dumps(row.get("pair_availability", {}), sort_keys=True), "identity": json.dumps(row["identity"], sort_keys=True), "timeline_events": json.dumps(row.get("timeline_events", []), sort_keys=True), "intervals": json.dumps(row["intervals"], sort_keys=True), "runs": json.dumps(row["runs"], sort_keys=True), "numeric_deltas": json.dumps(row.get("numeric_deltas", {}), sort_keys=True), "definitions": json.dumps(row.get("definitions", {}), sort_keys=True), "definition_diffs": json.dumps(row.get("definition_diffs", {}), sort_keys=True)})
     html_path.write_text(_static_html(result), encoding="utf-8")
     return {"json": json_path, "csv": csv_path, "html": html_path}

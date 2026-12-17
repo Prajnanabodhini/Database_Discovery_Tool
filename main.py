@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
             "--env-file", str(args.env_file), "regenerate-reports", "--run", args.run,
         ])
     forwarded = ["--env-file", str(args.env_file), "--mode", args.mode]
-    if args.database:
+    if args.database is not None:
         forwarded.extend(("--database", args.database))
     forwarded.append(args.action)
     return cli_main(forwarded)

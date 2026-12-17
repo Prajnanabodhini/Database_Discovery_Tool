@@ -100,6 +100,7 @@
     for (const row of value.rows || []) {
       const tr = document.createElement("tr");
       const values = [
+        JSON.stringify(row.availability || {}),
         JSON.stringify(row.timeline_events || []),
         JSON.stringify(row.runs.A ?? null), JSON.stringify(row.runs.B ?? null), JSON.stringify(row.runs.C ?? null),
         row.intervals.A_TO_B || "", row.intervals.B_TO_C || "", row.intervals.A_TO_C || "",
@@ -146,7 +147,7 @@
     if (!(value.rows || []).length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 10;
+      td.colSpan = 11;
       td.className = "empty";
       td.textContent = "No comparison rows match the current filters.";
       tr.appendChild(td);

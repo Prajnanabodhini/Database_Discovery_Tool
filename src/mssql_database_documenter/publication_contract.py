@@ -1,0 +1,199 @@
+"""Positive representation contract for privacy-controlled Git handoffs."""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+from typing import Iterable, Mapping
+
+
+PUBLICATION_CONTRACT_VERSION = "2"
+
+# Only these source representations may cross the publication boundary.  Each
+# CSV is projected to the listed columns, so legacy/free-text additions cannot
+# silently become publishable.
+PUBLICATION_CSV_COLUMNS: dict[str, tuple[str, ...]] = {
+    "03_schemas/schema_catalogue.csv": (
+        "server_name", "database_name", "schema_id", "schema_name", "owner_name",
+    ),
+    "04_tables/table_catalogue.csv": (
+        "server_name", "database_name", "schema_name", "object_name", "object_id",
+        "create_date", "modify_date", "temporal_type_desc", "is_memory_optimized",
+        "inferred_category", "classification_confidence",
+    ),
+    "04_tables/table_size_profile.csv": (
+        "server_name", "database_name", "schema_name", "object_name", "row_count",
+        "row_count_type", "reserved_kb", "used_kb", "data_kb", "index_kb",
+    ),
+    "04_tables/table_shape_profile.csv": (
+        "server_name", "database_name", "schema_name", "object_name", "estimated_rows",
+        "row_count", "row_count_type", "column_count", "nullable_columns",
+        "identity_columns", "computed_columns", "identifier_columns", "string_columns",
+        "numeric_columns", "date_time_columns", "binary_columns", "other_type_columns",
+        "large_object_columns", "exact_count_status",
+    ),
+    "05_columns/column_catalogue.csv": (
+        "server_name", "database_name", "schema_name", "object_name", "object_type",
+        "object_id", "column_id", "column_name", "data_type", "max_length",
+        "precision", "scale", "collation_name", "is_nullable", "is_identity",
+        "is_computed", "is_persisted", "is_rowguidcol", "is_sparse", "is_hidden",
+        "generated_always_type_desc",
+    ),
+    "06_keys_relationships/primary_keys.csv": (
+        "server_name", "database_name", "schema_name", "object_name", "constraint_name",
+        "index_type_desc", "key_ordinal", "column_name", "is_descending_key",
+    ),
+    "06_keys_relationships/foreign_keys.csv": (
+        "server_name", "database_name", "source_schema", "source_object",
+        "constraint_name", "constraint_column_id", "source_column", "target_schema",
+        "target_object", "target_column", "delete_action", "update_action",
+        "is_disabled", "is_not_trusted", "is_not_for_replication",
+    ),
+    "13_data_profiling/sensitivity_classification.csv": (
+        "server_name", "database_name", "schema_name", "object_name", "column_name",
+        "data_type", "sensitivity_category", "masking_action", "evidence",
+        "evidence_class", "confidence",
+    ),
+    "13_data_profiling/column_profile.csv": (
+        "server_name", "database_name", "schema_name", "object_name", "column_name",
+        "data_type", "estimated_table_rows", "sensitivity_category", "masking_action",
+        "sensitivity_confidence", "sensitivity_evidence", "total_rows", "non_null_count",
+        "null_count", "null_percent", "distinct_count", "distinct_percent",
+        "minimum_value", "maximum_value", "empty_string_count", "whitespace_string_count",
+        "zero_count", "negative_count", "minimum_length", "maximum_length",
+        "average_numeric", "standard_deviation_numeric", "true_count", "false_count",
+        "candidate_unique", "all_null", "constant_value", "profile_status",
+        "read_safety_reason", "extrema_status", "extrema_semantics",
+        "extrema_semantics_version", "extrema_base_type",
+        "extrema_serialization", "extrema_reason",
+        "minimum_value_source_utf16_units", "maximum_value_source_utf16_units",
+        "extrema_truncated",
+    ),
+    "13_data_profiling/low_cardinality_values.csv": (
+        "server_name", "database_name", "schema_name", "object_name", "column_name",
+        "sensitivity_category", "masking_action", "sensitivity_confidence",
+        "sensitivity_evidence", "value", "value_count", "total_rows", "value_percent",
+        "value_source_utf16_units", "value_truncated",
+    ),
+    "14_samples/masking_report.csv": (
+        "schema_name", "object_name", "object_type", "column_name", "category",
+        "action", "confidence", "evidence",
+    ),
+    "14_samples/sample_index.csv": (
+        "schema_name", "object_name", "object_type", "sample_file", "requested_rows",
+        "returned_rows", "ordering_strategy", "status", "eligibility_reason",
+        "eligibility_evidence", "projected_column_count",
+        "omitted_computed_or_hidden_column_count", "masked_sensitive_column_count",
+    ),
+}
+
+GENERATED_PUBLICATION_PATHS = frozenset({
+    "00_run_metadata/manifest.json",
+    "00_run_metadata/checksums.sha256",
+    "99_git_handoff/git_export_policy.json",
+    "99_git_handoff/safe_to_commit_checklist.md",
+    "99_git_handoff/publication_readme.md",
+    "99_git_handoff/structure_summary.md",
+})
+
+
+def normalized_path(path: Path | str) -> str:
+    return Path(path).as_posix().casefold()
+
+
+def is_sample_payload(path: Path) -> bool:
+    return (
+        len(path.parts) == 2
+        and path.parts[0].casefold() == "14_samples"
+        and path.suffix.casefold() == ".csv"
+        and path.name.casefold() not in {"masking_report.csv", "sample_index.csv"}
+    )
+
+
+def safe_csv_cell(value: object) -> str:
+    text = "" if value is None else str(value)
+    return "'" + text if text.startswith(("=", "+", "-", "@")) else text
+
+
+def project_csv(source: Path, destination: Path, columns: tuple[str, ...]) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
+    """Project one known CSV to approved columns and neutralize spreadsheet formulae."""
+    with source.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        source_fields = tuple(reader.fieldnames or ())
+        rows = list(reader)
+    selected = tuple(column for column in columns if column in source_fields)
+    if not selected:
+        raise ValueError(f"Publication CSV has no recognized columns: {source.name}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with destination.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=selected)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({column: safe_csv_cell(row.get(column, "")) for column in selected})
+    dropped = tuple(field for field in source_fields if field not in selected)
+    return len(rows), selected, dropped
+
+
+def markdown_escape(value: object) -> str:
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("`", "\\`").replace("\r", " ").replace("\n", " ")
+
+
+def render_publication_readme(policy: Mapping[str, object]) -> str:
+    return (
+        "# Privacy-controlled Git handoff\n\n"
+        "This directory is a publication-specific derivative, not the canonical local run.\n\n"
+        f"- Publication contract: `{PUBLICATION_CONTRACT_VERSION}`\n"
+        f"- Sample policy: `{markdown_escape(policy.get('sample_policy', ''))}`\n"
+        f"- Profile-value policy: `{markdown_escape(policy.get('profile_value_policy', ''))}`\n"
+        f"- Source artifacts copied or transformed: {int(policy.get('source_artifacts_published', 0))}\n"
+        f"- Source artifacts omitted: {int(policy.get('source_artifacts_omitted', 0))}\n\n"
+        "When `masked_only` is selected, every nonempty sample cell is redacted or receives "
+        "an ephemeral export-scoped `PUBMASK` pseudonym regardless of local classification. "
+        "The key is not persisted, and tokens do not promise anonymity or cross-export linkage.\n\n"
+        "Local reports, local HTML, object documentation, comparison output, regenerated reports, "
+        "SQL definitions, free-text properties, errors, and logs are not automatically Git safe and "
+        "are excluded unless a future positive representation contract explicitly admits them.\n\n"
+        "Schema names, object names, aggregate counts, and deterministic pseudonyms may still disclose "
+        "information. Human review is required before public sharing; this export is not a guarantee of "
+        "absolute de-identification.\n"
+    )
+
+
+def _read_rows(path: Path) -> list[dict[str, str]]:
+    if not path.is_file():
+        return []
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def render_structure_summary(staged_root: Path) -> str:
+    tables = _read_rows(staged_root / "04_Tables" / "TABLE_CATALOGUE.csv")
+    columns = _read_rows(staged_root / "05_Columns" / "COLUMN_CATALOGUE.csv")
+    relationships = _read_rows(staged_root / "06_Keys_Relationships" / "FOREIGN_KEYS.csv")
+    lines = [
+        "# Published structural summary", "",
+        "Generated only from privacy-contracted structural CSV fields.", "",
+        f"- Tables: {len(tables)}", f"- Columns: {len(columns)}",
+        f"- Declared foreign-key columns: {len(relationships)}", "",
+        "## Tables", "", "| Schema | Object |", "|---|---|",
+    ]
+    for row in tables:
+        lines.append(f"| {markdown_escape(row.get('schema_name', ''))} | {markdown_escape(row.get('object_name', ''))} |")
+    if not tables:
+        lines.append("| _Unavailable or omitted_ | _No contracted table rows_ |")
+    lines.extend(("", "Profile extrema, distribution labels, samples, definitions, and free-text derivatives are intentionally not rendered here.", ""))
+    return "\n".join(lines)
+
+
+def expected_export_paths(policy: Mapping[str, object]) -> set[str]:
+    paths = set(GENERATED_PUBLICATION_PATHS)
+    paths.update(str(path).casefold() for path in policy.get("published_source_artifacts", []) if isinstance(path, str))
+    return paths
+
+
+__all__ = (
+    "GENERATED_PUBLICATION_PATHS", "PUBLICATION_CONTRACT_VERSION",
+    "PUBLICATION_CSV_COLUMNS", "expected_export_paths", "is_sample_payload",
+    "normalized_path", "project_csv", "render_publication_readme",
+    "render_structure_summary", "safe_csv_cell",
+)

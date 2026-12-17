@@ -7,6 +7,7 @@ import re
 from typing import Callable, Iterable, Mapping, Sequence
 
 from .sensitivity import SENSITIVE_CATEGORIES, SensitivityResult, mask_value
+from .read_safety import DataReadSafetyDecision
 
 
 TABLE_TYPES = frozenset({"TABLE", "USER_TABLE"})
@@ -119,48 +120,62 @@ def evaluate_view_sample_eligibility(
         (tuple(dependencies), True, "CATALOG_DEPENDENCY"),
         (tuple(static_references), False, "STATIC_REFERENCE"),
     )
-    for references, catalog_evidence, evidence_name in reference_groups:
-        matching = [
-            row for row in references
-            if _source_matches(row, schema_name, object_name)
-        ]
-        if matching:
-            evidence.append(evidence_name)
-        for row in matching:
-            target_server = str(row.get("target_server") or "").strip()
-            target_database = str(row.get("target_database") or "").strip().strip("[]")
-            target_schema = str(row.get("target_schema") or "").casefold()
-            target_object = str(row.get("target_object") or "").casefold()
-            reference_kind = str(row.get("reference_kind") or "").upper()
-            if target_server:
-                reasons.append("LINKED_SERVER_DEPENDENCY")
-            if target_database and target_database.casefold() != database_key:
-                reasons.append("CROSS_DATABASE_DEPENDENCY")
-            if reference_kind in {
-                "FOUR_PART", "SYNONYM_EXTERNAL", *EXTERNAL_VIEW_PRIMITIVES,
-            }:
-                reasons.append("EXTERNAL_OR_OPAQUE_REFERENCE_KIND")
-            if (
-                (target_schema, target_object) in external_synonyms
-                or ("", target_object) in external_synonyms
-                or any(
-                    synonym_object == target_object
-                    and (not target_schema or synonym_schema == target_schema)
-                    for synonym_schema, synonym_object in external_synonyms
-                )
-            ):
-                reasons.append("EXTERNAL_SYNONYM_DEPENDENCY")
-            if any(_truthy(row.get(field)) for field in (
-                "is_ambiguous", "is_caller_dependent", "dynamic_sql_opaque",
-                "dependency_resolution_opaque",
-            )):
-                reasons.append("AMBIGUOUS_OR_OPAQUE_DEPENDENCY")
-            if (
-                catalog_evidence
-                and not row.get("referenced_id")
-                and not (target_database and target_database.casefold() == database_key)
-            ):
-                reasons.append("UNRESOLVED_CATALOG_DEPENDENCY")
+    pending = [(schema_name, object_name)]
+    visited_sources: set[tuple[str, str]] = set()
+    while pending:
+        source_schema, source_object = pending.pop()
+        source_key = (source_schema, source_object)
+        if source_key in visited_sources:
+            continue
+        visited_sources.add(source_key)
+        for references, catalog_evidence, evidence_name in reference_groups:
+            matching = [
+                row for row in references
+                if _source_matches(row, source_schema, source_object)
+            ]
+            if matching:
+                evidence.append(evidence_name)
+            for row in matching:
+                target_server = str(row.get("target_server") or "").strip()
+                target_database = str(row.get("target_database") or "").strip().strip("[]")
+                target_schema_raw = str(row.get("target_schema") or "")
+                target_object_raw = str(row.get("target_object") or "")
+                target_schema = target_schema_raw.casefold()
+                target_object = target_object_raw.casefold()
+                reference_kind = str(row.get("reference_kind") or "").upper()
+                if target_server:
+                    reasons.append("LINKED_SERVER_DEPENDENCY")
+                if target_database and target_database.casefold() != database_key:
+                    reasons.append("CROSS_DATABASE_DEPENDENCY")
+                if reference_kind in {
+                    "FOUR_PART", "SYNONYM_EXTERNAL", *EXTERNAL_VIEW_PRIMITIVES,
+                }:
+                    reasons.append("EXTERNAL_OR_OPAQUE_REFERENCE_KIND")
+                if (
+                    (target_schema, target_object) in external_synonyms
+                    or ("", target_object) in external_synonyms
+                    or any(
+                        synonym_object == target_object
+                        and (not target_schema or synonym_schema == target_schema)
+                        for synonym_schema, synonym_object in external_synonyms
+                    )
+                ):
+                    reasons.append("EXTERNAL_SYNONYM_DEPENDENCY")
+                if any(_truthy(row.get(field)) for field in (
+                    "is_ambiguous", "is_caller_dependent", "dynamic_sql_opaque",
+                    "dependency_resolution_opaque",
+                )):
+                    reasons.append("AMBIGUOUS_OR_OPAQUE_DEPENDENCY")
+                if (
+                    catalog_evidence
+                    and not row.get("referenced_id")
+                    and not (target_database and target_database.casefold() == database_key)
+                ):
+                    reasons.append("UNRESOLVED_CATALOG_DEPENDENCY")
+                if target_schema_raw and target_object_raw and not target_server and (
+                    not target_database or target_database.casefold() == database_key
+                ):
+                    pending.append((target_schema_raw, target_object_raw))
 
     unique_reasons = tuple(dict.fromkeys(reasons))
     unique_evidence = tuple(dict.fromkeys(evidence))
@@ -234,29 +249,53 @@ def build_sample_plan(
     primary_keys: Iterable[Mapping[str, object]] = (),
     indexes: Iterable[Mapping[str, object]] = (),
     view_eligibility: ViewSampleEligibility | None = None,
+    read_safety: DataReadSafetyDecision | None = None,
+    projection_columns: Sequence[str] | None = None,
 ) -> SamplePlan:
     """Plan one bounded SELECT without counting rows or introducing random scans."""
     if requested_rows < 1:
         raise ValueError("Sample row limit must be positive")
     normalized_type = object_type.strip().upper()
+    if read_safety is not None and not read_safety.allowed:
+        return SamplePlan(
+            schema_name, object_name, normalized_type, requested_rows,
+            "NOT_APPLICABLE", "", False, read_safety.status,
+            read_safety.reason_text, ";".join(read_safety.evidence_sources),
+        )
+    if projection_columns is not None and not projection_columns:
+        return SamplePlan(
+            schema_name, object_name, normalized_type, requested_rows,
+            "NOT_APPLICABLE", "", False, "SKIPPED_NO_SAFE_PROJECTED_COLUMNS",
+            "ALL_COLUMNS_COMPUTED_OR_HIDDEN", "COLUMN_CATALOGUE",
+        )
     if normalized_type in TABLE_TYPES:
         if not sample_tables:
             return SamplePlan(schema_name, object_name, normalized_type, requested_rows, "NOT_APPLICABLE", "", False, "SKIPPED_TABLE_SAMPLING_DISABLED")
         if estimated_rows is not None and estimated_rows > profile_large_table_threshold and not sample_large_tables:
             return SamplePlan(schema_name, object_name, normalized_type, requested_rows, "NOT_APPLICABLE", "", False, "SKIPPED_LARGE_TABLE_SAMPLING_DISABLED")
-        order_columns = _primary_key_order(primary_keys)
+        projected = set(projection_columns or ())
+        order_columns = tuple(
+            column for column in _primary_key_order(primary_keys)
+            if projection_columns is None or column in projected
+        )
         strategy = "PRIMARY_KEY" if order_columns else ""
         if not order_columns:
-            order_columns = _unique_index_order(indexes)
+            order_columns = tuple(
+                column for column in _unique_index_order(indexes)
+                if projection_columns is None or column in projected
+            )
             strategy = "UNIQUE_INDEX" if order_columns else "UNORDERED_TOP"
     elif normalized_type in VIEW_TYPES:
         if not sample_views:
             return SamplePlan(schema_name, object_name, normalized_type, requested_rows, "NOT_APPLICABLE", "", False, "SKIPPED_VIEW_SAMPLING_DISABLED")
-        eligibility = view_eligibility or ViewSampleEligibility(
-            False,
-            VIEW_SAMPLE_DENIED_STATUS,
-            ("VIEW_ELIGIBILITY_EVIDENCE_NOT_PROVIDED",),
-            (),
+        eligibility = view_eligibility
+        if eligibility is None and read_safety is not None and read_safety.allowed:
+            eligibility = ViewSampleEligibility(
+                True, VIEW_SAMPLE_ALLOWED_STATUS, (), read_safety.evidence_sources,
+            )
+        eligibility = eligibility or ViewSampleEligibility(
+            False, VIEW_SAMPLE_DENIED_STATUS,
+            ("VIEW_ELIGIBILITY_EVIDENCE_NOT_PROVIDED",), (),
         )
         if not eligibility.allowed:
             return SamplePlan(
@@ -271,8 +310,12 @@ def build_sample_plan(
         return SamplePlan(schema_name, object_name, normalized_type or "UNKNOWN", requested_rows, "NOT_APPLICABLE", "", False, "SKIPPED_UNSUPPORTED_OBJECT_TYPE")
 
     order_sql = " ORDER BY " + ", ".join(quote_identifier(column) for column in order_columns) if order_columns else ""
+    projection_sql = (
+        ", ".join(quote_identifier(column) for column in projection_columns)
+        if projection_columns is not None else "*"
+    )
     sql = (
-        f"SELECT TOP ({requested_rows}) * FROM "
+        f"SELECT TOP ({requested_rows}) {projection_sql} FROM "
         f"{quote_identifier(schema_name)}.{quote_identifier(object_name)}{order_sql}"
     )
     return SamplePlan(schema_name, object_name, normalized_type, requested_rows, strategy, sql)

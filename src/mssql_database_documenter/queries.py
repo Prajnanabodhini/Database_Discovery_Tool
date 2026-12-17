@@ -25,7 +25,8 @@ QUERIES: tuple[QuerySpec, ...] = (
             SELECT
                 CAST(SERVERPROPERTY('ServerName') AS nvarchar(256)) AS server_name,
                 DB_NAME() AS database_name,
-                SUSER_SNAME() AS login_name
+                SUSER_SNAME() AS login_name,
+                CONVERT(varchar(128), HASHBYTES('SHA2_256', SUSER_SID()), 2) AS visibility_scope_sha256
         """,
     ),
     QuerySpec(
@@ -125,6 +126,7 @@ METADATA_QUERIES: tuple[QuerySpec, ...] = (
         columns=(
             "server_name", "database_name", "schema_name", "object_name", "object_type",
             "object_id", "column_id", "column_name", "type_schema_name", "data_type",
+            "system_data_type", "is_user_defined", "is_assembly_type",
             "max_length", "precision", "scale", "collation_name", "is_nullable",
             "is_identity", "identity_seed", "identity_increment", "is_computed",
             "computed_definition", "is_persisted", "default_name", "default_definition",
@@ -142,6 +144,12 @@ METADATA_QUERIES: tuple[QuerySpec, ...] = (
                 c.name AS column_name,
                 ts.name AS type_schema_name,
                 ty.name AS data_type,
+                CASE
+                    WHEN ty.is_user_defined = 1 AND ty.is_assembly_type = 0 THEN bt.name
+                    ELSE ty.name
+                END AS system_data_type,
+                ty.is_user_defined,
+                ty.is_assembly_type,
                 c.max_length,
                 c.precision,
                 c.scale,
@@ -164,6 +172,9 @@ METADATA_QUERIES: tuple[QuerySpec, ...] = (
             JOIN sys.schemas AS s ON s.schema_id = o.schema_id
             JOIN sys.columns AS c ON c.object_id = o.object_id
             JOIN sys.types AS ty ON ty.user_type_id = c.user_type_id
+            JOIN sys.types AS bt
+                ON bt.user_type_id = ty.system_type_id
+               AND bt.user_type_id = bt.system_type_id
             JOIN sys.schemas AS ts ON ts.schema_id = ty.schema_id
             LEFT JOIN sys.identity_columns AS ic
                 ON ic.object_id = c.object_id AND ic.column_id = c.column_id
@@ -649,6 +660,37 @@ METADATA_COMPLETENESS_QUERIES: tuple[QuerySpec, ...] = (
             JOIN sys.schemas AS s ON s.schema_id = xsc.schema_id
             WHERE xsc.xml_collection_id > 1
             ORDER BY s.name, xsc.name
+        """,
+    ),
+    QuerySpec(
+        name="external_tables", stage="metadata", output_folder="04_Tables",
+        output_name="EXTERNAL_TABLES.csv", feature_family="external_read_safety",
+        columns=("server_name", "database_name", "schema_name", "object_name", "object_id"),
+        sql="""
+            SELECT CAST('[SANITIZED]' AS nvarchar(256)) AS server_name,
+                   DB_NAME() AS database_name, s.name AS schema_name,
+                   et.name AS object_name, et.object_id
+            FROM sys.external_tables AS et
+            JOIN sys.schemas AS s ON s.schema_id = et.schema_id
+            ORDER BY s.name, et.name
+        """,
+    ),
+    QuerySpec(
+        name="security_predicates", stage="metadata", output_folder="04_Tables",
+        output_name="SECURITY_PREDICATES.csv", feature_family="row_level_security_read_safety",
+        columns=("server_name", "database_name", "target_object_id", "target_schema", "target_object", "policy_object_id", "predicate_id", "predicate_type", "operation_desc", "is_enabled"),
+        sql="""
+            SELECT CAST('[SANITIZED]' AS nvarchar(256)) AS server_name,
+                   DB_NAME() AS database_name, sp.target_object_id,
+                   OBJECT_SCHEMA_NAME(sp.target_object_id) AS target_schema,
+                   OBJECT_NAME(sp.target_object_id) AS target_object,
+                   sp.object_id AS policy_object_id,
+                   sp.security_predicate_id AS predicate_id,
+                   sp.predicate_type_desc AS predicate_type,
+                   sp.operation_desc, pol.is_enabled
+            FROM sys.security_predicates AS sp
+            JOIN sys.security_policies AS pol ON pol.object_id = sp.object_id
+            ORDER BY target_schema, target_object, sp.security_predicate_id
         """,
     ),
 )

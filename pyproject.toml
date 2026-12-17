@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mssql-database-documenter"
-version = "0.3.1"
+version = "0.3.2"
 description = "Strictly read-only MSSQL discovery and documentation engine with a local Web UI"
 readme = "README.md"
 requires-python = ">=3.11"

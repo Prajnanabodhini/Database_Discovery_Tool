@@ -19,7 +19,10 @@ class RuntimeSelfTestDecouplingTests(unittest.TestCase):
     def test_live_run_review_never_invokes_pytest_or_subprocess(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             run = SequentialRun(
-                Settings(output_root=Path(directory) / "output"),
+                Settings(
+                    databases=("SchoolERP",),
+                    output_root=Path(directory) / "output",
+                ),
                 "SchoolERP",
             )
             run.data = {

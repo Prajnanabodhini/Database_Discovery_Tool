@@ -15,10 +15,54 @@ from .redaction import redact_text
 from .safety import ReadOnlyCursor, UnsafeSqlError, validate_read_only_sql
 
 
+def _operation_result(stage: str, roots: list[Path]) -> dict[str, object]:
+    """Expose requested-operation success separately from discovery coverage."""
+    from .comparison import load_run
+
+    runs: list[dict[str, object]] = []
+    for root in roots:
+        try:
+            summary = load_run(root).summary
+            runs.append({
+                "run_directory": str(root),
+                "run_status": summary.get("terminal_state", "UNKNOWN_LEGACY"),
+                "operation_status": summary.get("operation_status", "UNKNOWN"),
+                "discovery_completeness": summary.get("discovery_completeness", "UNKNOWN"),
+                "completion_coverage": summary.get("completion_coverage", "UNKNOWN"),
+                "stop_reason": summary.get("stop_reason", ""),
+            })
+        except (OSError, ValueError, json.JSONDecodeError):
+            runs.append({
+                "run_directory": str(root), "run_status": "UNKNOWN_LEGACY",
+                "operation_status": "UNKNOWN", "discovery_completeness": "UNKNOWN",
+                "completion_coverage": "UNKNOWN", "stop_reason": "RUN_SUMMARY_UNAVAILABLE",
+            })
+    operation_statuses = {str(run["operation_status"]) for run in runs}
+    discovery_states = {str(run["discovery_completeness"]) for run in runs}
+    operation_status = (
+        "SUCCESS_WITH_WARNINGS" if "SUCCESS_WITH_WARNINGS" in operation_statuses
+        else "SUCCESS" if operation_statuses == {"SUCCESS"}
+        else "UNKNOWN"
+    )
+    discovery_completeness = (
+        "COMPLETE" if discovery_states == {"COMPLETE"}
+        else "PARTIAL" if "PARTIAL" in discovery_states
+        else "UNKNOWN"
+    )
+    return {
+        "status": "PASS_WITH_WARNINGS" if operation_status == "SUCCESS_WITH_WARNINGS" else "PASS",
+        "stage": stage,
+        "operation_status": operation_status,
+        "discovery_completeness": discovery_completeness,
+        "run_directories": [str(path) for path in roots],
+        "runs": runs,
+    }
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mssql-documenter")
     parser.add_argument("--env-file", type=Path, default=Path(".env"))
-    parser.add_argument("--database", help="Process only this explicitly named database")
+    parser.add_argument("--database", help="Process one exact database identity from the configured allowlist")
     parser.add_argument("--mode", choices=("metadata", "metadata+logic", "safe-profile", "full-readonly"), help="Override DISCOVERY_MODE for this run")
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("dry-run", help="Validate all registered SQL without connecting")
@@ -115,7 +159,7 @@ def _test_connection(settings: Settings) -> int:
 
     settings.validate_for_connection()
     results: list[dict[str, object]] = []
-    for database in settings.databases:
+    for database in settings.selected_databases(required=True):
         with connect(settings, database) as connection:
             cursor = ReadOnlyCursor(connection.cursor())
             for query_name in ("connection_identity", "server_capabilities", "database_capabilities"):
@@ -148,10 +192,10 @@ def main(argv: list[str] | None = None) -> int:
             from .inventory import run_inventory
 
             settings.validate_for_connection()
-            results = [run_inventory(settings, database) for database in settings.databases]
-            print(json.dumps({
+            results = [run_inventory(settings, database) for database in settings.selected_databases(required=True)]
+            payload = _operation_result("metadata", [result.run_directory for result in results])
+            payload.update({
                 "status": "PASS" if all(result.error_count == 0 for result in results) else "PASS_WITH_WARNINGS",
-                "stage": "metadata",
                 "results": [
                     {
                         "database": result.database,
@@ -162,13 +206,14 @@ def main(argv: list[str] | None = None) -> int:
                     }
                     for result in results
                 ],
-            }, indent=2))
+            })
+            print(json.dumps(payload, indent=2))
             return 0
         if args.command in {"all", "discover-and-report"}:
             from .fullrun import run_all
 
             roots = run_all(settings)
-            print(json.dumps({"status": "PASS", "stage": args.command, "run_directories": [str(path) for path in roots]}, indent=2))
+            print(json.dumps(_operation_result(args.command, roots), indent=2))
             return 0
         stage_commands = {
             "programmable-objects": "05", "profile": "09", "relationships": "10",
@@ -184,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
                 }
                 settings = settings.with_mode_override(required_modes[args.command])
             roots = run_until(settings, stage_commands[args.command])
-            print(json.dumps({"status": "PASS", "stage": args.command, "run_directories": [str(path) for path in roots]}, indent=2))
+            print(json.dumps(_operation_result(args.command, roots), indent=2))
             return 0
         raise ConfigurationError(f"Unsupported command: {args.command}")
     except Exception as exc:

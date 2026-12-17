@@ -20,7 +20,18 @@ def write_profile_run(root: Path, value: str) -> Path:
     run = root / "output" / "School" / "run_1"
     metadata = run / "00_Run_Metadata"
     metadata.mkdir(parents=True)
-    (metadata / "manifest.json").write_text(json.dumps({"database": "School", "run_id": "1"}), encoding="utf-8")
+    lifecycle = {
+        "schema_version": "run-lifecycle-v1", "run_kind": "full-discovery",
+        "intended_operation": "full-discovery", "terminal_state": "COMPLETE",
+        "legacy_status": "COMPLETED", "operation_status": "SUCCESS",
+        "discovery_completeness": "COMPLETE", "completion_coverage": "20/20",
+        "failed_stage_ids": [], "completed_stage_count": 20,
+        "accounted_stage_count": 20, "expected_stage_count": 20,
+    }
+    (metadata / "manifest.json").write_text(
+        json.dumps({"database": "School", "run_id": "1", "lifecycle": lifecycle}),
+        encoding="utf-8",
+    )
     identity = {"schema_name": "dbo", "object_name": "Person", "column_name": "EmailAddress"}
     write_csv(
         run / "13_Data_Profiling" / "SENSITIVITY_CLASSIFICATION.csv",

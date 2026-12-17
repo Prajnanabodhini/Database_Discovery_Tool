@@ -11,6 +11,9 @@ from unittest.mock import patch
 
 import main as launcher
 from mssql_database_documenter.cli import main as cli_main
+from mssql_database_documenter.config import Settings
+from mssql_database_documenter.lifecycle import evaluate_lifecycle, full_stage_plan
+from mssql_database_documenter.mode_policy import resolve_mode_policy
 
 
 def hashes(root: Path) -> dict[str, str]:
@@ -44,6 +47,69 @@ def manifested_run(output_root: Path, *, name: str = "run_20260907_120000") -> P
 
 
 class CliReportSemanticsTests(unittest.TestCase):
+    def test_staged_cli_reports_success_separately_from_partial_discovery(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output_root = root / "output"
+            run = output_root / "School" / "run_cli_lifecycle"
+            metadata = run / "00_Run_Metadata"
+            metadata.mkdir(parents=True)
+            plan = full_stage_plan(
+                resolve_mode_policy(Settings(discovery_mode="safe-profile"))
+            )
+            stages = [
+                {
+                    "prompt": row["prompt"], "stage": row["stage"],
+                    "status": row["expected_status"],
+                }
+                for row in plan
+                if str(row["prompt"]) <= "09"
+            ]
+            lifecycle = evaluate_lifecycle(
+                run_kind="staged-discovery", intended_operation="profile",
+                resolved_mode="safe-profile", expected_stage_plan=plan,
+                stages=stages, phase="SUCCESS", stop_after="09",
+                stop_reason="REQUESTED_STAGE_BOUNDARY_REACHED",
+            )
+            (metadata / "manifest.json").write_text(
+                json.dumps({
+                    "run_id": "cli_lifecycle", "database": "School",
+                    "configuration": {"discovery_mode": "safe-profile"},
+                    "stages": stages, "lifecycle": lifecycle,
+                }),
+                encoding="utf-8",
+            )
+            env_file = root / ".env"
+            env_file.write_text(
+                f"OUTPUT_ROOT={output_root}\nMSSQL_DATABASE=School\nMSSQL_SERVER=sql01\n",
+                encoding="utf-8",
+            )
+            stdout = io.StringIO()
+            with (
+                patch("mssql_database_documenter.fullrun.run_until", return_value=[run]) as run_until,
+                patch(
+                    "mssql_database_documenter.connection.connect",
+                    side_effect=AssertionError("database connection attempted"),
+                ) as connect,
+                redirect_stdout(stdout),
+            ):
+                result = cli_main(["--env-file", str(env_file), "profile"])
+
+            self.assertEqual(result, 0)
+            run_until.assert_called_once()
+            connect.assert_not_called()
+            payload = json.loads(stdout.getvalue())
+            self.assertEqual(payload["status"], "PASS")
+            self.assertEqual(payload["operation_status"], "SUCCESS")
+            self.assertEqual(payload["discovery_completeness"], "PARTIAL")
+            self.assertEqual(payload["runs"][0]["run_status"], "INTENTIONAL_PARTIAL")
+            self.assertEqual(payload["runs"][0]["operation_status"], "SUCCESS")
+            self.assertEqual(payload["runs"][0]["completion_coverage"], "8/20")
+            self.assertEqual(
+                payload["runs"][0]["stop_reason"],
+                "REQUESTED_STAGE_BOUNDARY_REACHED",
+            )
+
     def test_help_distinguishes_live_discovery_from_offline_regeneration_without_roots(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -139,7 +205,7 @@ class CliReportSemanticsTests(unittest.TestCase):
     def test_all_discovery_dispatch_is_unchanged_and_alias_is_explicit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             env_file = Path(directory) / ".env"
-            env_file.write_text("DISCOVERY_MODE=metadata\n", encoding="utf-8")
+            env_file.write_text("DISCOVERY_MODE=metadata\nMSSQL_DATABASE=School\nMSSQL_SERVER=sql01\n", encoding="utf-8")
             for command in ("all", "discover-and-report"):
                 with self.subTest(command=command), patch(
                     "mssql_database_documenter.fullrun.run_all",

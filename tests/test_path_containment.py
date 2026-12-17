@@ -46,6 +46,14 @@ def _manifested_run(output_root: Path) -> Path:
         "run_id": "20260906",
         "configuration": {"discovery_mode": "metadata"},
         "files": [],
+        "lifecycle": {
+            "schema_version": "run-lifecycle-v1", "run_kind": "full-discovery",
+            "intended_operation": "full-discovery", "terminal_state": "COMPLETE",
+            "legacy_status": "COMPLETED", "operation_status": "SUCCESS",
+            "discovery_completeness": "COMPLETE", "completion_coverage": "20/20",
+            "failed_stage_ids": [], "completed_stage_count": 20,
+            "accounted_stage_count": 20, "expected_stage_count": 20,
+        },
     }
     (metadata / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     (metadata / "run_summary.json").write_text(

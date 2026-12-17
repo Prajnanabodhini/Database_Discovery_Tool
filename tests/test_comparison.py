@@ -14,12 +14,13 @@ from mssql_database_documenter.comparison import (
     write_database_comparison,
 )
 from mssql_database_documenter.web.renderers import render_file
+from mssql_database_documenter.comparison.availability import build_availability_document
 
 
-def write_csv(root: Path, relative: str, rows: list[dict[str, object]]) -> None:
+def write_csv(root: Path, relative: str, rows: list[dict[str, object]], headers: list[str] | None = None) -> None:
     path = root / relative
     path.parent.mkdir(parents=True, exist_ok=True)
-    headers = list(rows[0]) if rows else ["status"]
+    headers = headers or (list(rows[0]) if rows else ["status"])
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=headers)
         writer.writeheader()
@@ -64,6 +65,55 @@ class ComparisonTests(unittest.TestCase):
         )
         statuses = {row["identity"]["name"]: row["status"] for row in rows}
         self.assertEqual(statuses, {"changed": "CHANGED", "only_b": "ADDED", "same": "UNCHANGED"})
+
+    def test_rls_predicate_comparison_preserves_identity_and_enablement_change(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            first = write_run(base, "1", "School", "metadata")
+            second = write_run(base, "2", "School", "metadata")
+            common = {
+                "target_object_id": "3", "target_schema": "dbo",
+                "target_object": "Student", "policy_object_id": "8",
+                "predicate_id": "2", "predicate_type": "FILTER",
+                "operation_desc": "ALL",
+            }
+            relative = "04_Tables/SECURITY_PREDICATES.csv"
+            write_csv(first, relative, [{**common, "is_enabled": "0"}])
+            write_csv(second, relative, [{**common, "is_enabled": "1"}])
+            availability = {
+                "state": "AVAILABLE_COMPLETE",
+                "reason": "metadata stage passed",
+                "provenance": "test",
+                "artifact_present": True,
+                "absence_supported": True,
+                "observed_supported": True,
+                "visibility_scope": "scope:test",
+            }
+            for root in (first, second):
+                (root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").write_text(
+                    json.dumps({
+                        "schema_version": "comparison-evidence-availability-v1",
+                        "categories": {
+                            "row_level_security_read_safety": availability,
+                        },
+                    }),
+                    encoding="utf-8",
+                )
+
+            category = compare_run_paths([
+                load_run(first), load_run(second),
+            ])["categories"]["row_level_security_read_safety"]
+
+            self.assertEqual(category["status"], "AVAILABLE")
+            self.assertEqual(category["count"], 1)
+            row = category["rows"][0]
+            self.assertEqual(row["status"], "CHANGED")
+            self.assertEqual(row["identity"], {
+                "target_object_id": "3", "policy_object_id": "8",
+                "predicate_id": "2",
+            })
+            self.assertEqual(row["runs"]["A"]["is_enabled"], "0")
+            self.assertEqual(row["runs"]["B"]["is_enabled"], "1")
 
     def test_two_run_comparison_reports_removed(self) -> None:
         rows = compare_rows(
@@ -257,7 +307,9 @@ class ComparisonTests(unittest.TestCase):
                 csv_rows = list(csv.DictReader(handle))
 
             self.assertNotIn("<script", source.casefold())
-            self.assertEqual(exported_json["schema_version"], 4)
+            self.assertEqual(exported_json["schema_version"], 5)
+            self.assertIn("category_availability", csv_rows[0])
+            self.assertIn("Availability evidence", source)
             self.assertTrue(any("REVERTED_TO_A" in row["timeline_events"] for row in csv_rows))
             for expected in (
                 "Run A", "Run B", "Run C", "Review comparison evidence carefully.",
@@ -273,6 +325,137 @@ class ComparisonTests(unittest.TestCase):
             self.assertIn("loadstudents", rendered["html"])
             self.assertIn("REVERTED_TO_A", rendered["html"])
             self.assertIn("-SELECT 1", rendered["html"])
+
+    def test_header_only_legacy_placeholder_does_not_create_false_added(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            first = write_run(base, "1", "School", "metadata")
+            second = write_run(base, "2", "School", "metadata+logic")
+            write_csv(first, "08_Views/VIEW_CATALOGUE.csv", [], ["schema_name", "object_name", "definition_sha256", "definition_sanitized"])
+            write_csv(second, "08_Views/VIEW_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "v", "definition_sha256": "x", "definition_sanitized": "SELECT 1"}])
+
+            result = compare_run_paths([load_run(first), load_run(second)])
+            view = result["categories"]["views"]
+            self.assertEqual(view["availability_evidence"]["A"]["state"], "UNKNOWN_LEGACY")
+            self.assertEqual(view["availability_evidence"]["B"]["state"], "AVAILABLE_PARTIAL")
+            self.assertEqual(view["availability"], {"A": True, "B": True})
+            self.assertEqual(view["rows"][0]["status"], "NOT_COMPARABLE")
+            self.assertFalse(view["rows"][0]["pair_availability"]["A_TO_B"]["comparable"])
+
+    def test_persisted_complete_empty_category_supports_genuine_added(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            first = write_run(base, "1", "School")
+            second = write_run(base, "2", "School")
+            write_csv(first, "04_Tables/TABLE_CATALOGUE.csv", [], ["schema_name", "object_name", "temporal_type_desc", "is_memory_optimized", "inferred_category"])
+            write_csv(second, "04_Tables/TABLE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "T", "temporal_type_desc": "NON_TEMPORAL_TABLE", "is_memory_optimized": "0", "inferred_category": "CORE"}])
+            complete_empty = {"state": "AVAILABLE_COMPLETE", "reason": "metadata stage passed", "provenance": "test", "artifact_present": True, "absence_supported": True, "observed_supported": True, "visibility_scope": "scope:test"}
+            complete_rows = {**complete_empty, "reason": "metadata stage passed with one row"}
+            for root, entry in ((first, complete_empty), (second, complete_rows)):
+                (root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").write_text(json.dumps({"schema_version": "comparison-evidence-availability-v1", "categories": {"tables": entry}}), encoding="utf-8")
+
+            result = compare_run_paths([load_run(first), load_run(second)])
+            self.assertEqual(result["categories"]["tables"]["rows"][0]["status"], "ADDED")
+
+    def test_three_run_uncertainty_does_not_emit_false_timeline_events_or_deltas(self) -> None:
+        rows = compare_rows(
+            {
+                "A": [{"name": "T", "count": "10"}],
+                "B": [],
+                "C": [{"name": "T", "count": "15"}],
+            },
+            ("name",), ("count",), ("count",),
+            availability={
+                "A": {"state": "AVAILABLE_COMPLETE", "artifact_present": True, "absence_supported": True, "observed_supported": True},
+                "B": {"state": "SKIPPED_BY_MODE", "artifact_present": True, "absence_supported": False, "observed_supported": False},
+                "C": {"state": "AVAILABLE_COMPLETE", "artifact_present": True, "absence_supported": True, "observed_supported": True},
+            },
+        )
+        row = rows[0]
+        self.assertEqual(row["intervals"]["A_TO_B"], "NOT_COMPARABLE")
+        self.assertEqual(row["intervals"]["B_TO_C"], "NOT_COMPARABLE")
+        self.assertEqual(row["intervals"]["A_TO_C"], "CHANGED")
+        self.assertEqual(row["status"], "NOT_COMPARABLE")
+        self.assertEqual(row["timeline_events"], [])
+        self.assertIsNone(row["numeric_deltas"]["count"]["B_MINUS_A"])
+        self.assertEqual(row["numeric_deltas"]["count"]["C_MINUS_A"], 5.0)
+
+    def test_availability_document_distinguishes_complete_skipped_failed_and_unsupported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_csv(root, "03_Schemas/SCHEMA_CATALOGUE.csv", [], ["schema_name", "owner_name"])
+            complete = build_availability_document(root, [{"stage": "metadata", "status": "PASS"}], run_status="COMPLETED", visibility_scope="scope:test")
+            self.assertEqual(complete["schema_version"], "comparison-evidence-availability-v1")
+            self.assertEqual(complete["categories"]["schemas"]["state"], "AVAILABLE_COMPLETE")
+            self.assertTrue(complete["categories"]["schemas"]["absence_supported"])
+
+            skipped = build_availability_document(root, [{"stage": "programmable_objects", "status": "SKIPPED_BY_MODE", "reason": "metadata mode"}], run_status="COMPLETED")
+            self.assertEqual(skipped["categories"]["views"]["state"], "SKIPPED_BY_MODE")
+            failed = build_availability_document(root, [{"stage": "metadata", "status": "FAILED"}], run_status="FAILED")
+            self.assertEqual(failed["categories"]["schemas"]["state"], "FAILED")
+
+            write_csv(root, "02_Server_Database/MSSQL_FEATURE_SUPPORT_OVERVIEW.csv", [{"query_name": "security_principals", "feature_family": "security_principals", "status": "UNSUPPORTED", "row_count": "0", "evidence": "engine does not expose feature"}])
+            unsupported = build_availability_document(root, [{"stage": "metadata", "status": "PASS"}], run_status="COMPLETED")
+            self.assertEqual(unsupported["categories"]["security_principals"]["state"], "UNSUPPORTED")
+            disabled = build_availability_document(root, [{"stage": "programmable_objects", "status": "PASS"}], run_status="COMPLETED", disabled_categories=("sql_agent_jobs",))
+            self.assertEqual(disabled["categories"]["sql_agent_jobs"]["state"], "SKIPPED_BY_MODE")
+
+    def test_persisted_complete_contract_is_rejected_when_artifact_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = write_run(Path(directory), "1", "School")
+            entry = {"state": "AVAILABLE_COMPLETE", "reason": "claimed complete", "provenance": "test", "artifact_present": True, "absence_supported": True, "observed_supported": True, "visibility_scope": "scope:test"}
+            (root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").write_text(json.dumps({"schema_version": "comparison-evidence-availability-v1", "categories": {"tables": entry}}), encoding="utf-8")
+            decision = load_run(root).evidence_availability("tables")
+            self.assertEqual(decision.state, "FAILED")
+            self.assertEqual(decision.provenance, "contract-integrity-check")
+
+    def test_changed_visibility_scope_suppresses_absence_and_field_claims(self) -> None:
+        complete = {"state": "AVAILABLE_COMPLETE", "artifact_present": True, "absence_supported": True, "observed_supported": True}
+        rows = compare_rows(
+            {"A": [{"name": "T", "value": "old"}], "B": [{"name": "T", "value": "new"}, {"name": "OnlyB", "value": "x"}]},
+            ("name",), ("value",),
+            availability={
+                "A": {**complete, "visibility_scope": "principal:a"},
+                "B": {**complete, "visibility_scope": "principal:b"},
+            },
+        )
+        self.assertEqual({row["status"] for row in rows}, {"NOT_COMPARABLE"})
+
+    def test_legacy_lexical_extrema_are_not_compared_with_native_v1(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            legacy = write_run(base, "1", "School", "safe-profile")
+            native = write_run(base, "2", "School", "safe-profile")
+            common = {
+                "schema_name": "dbo", "object_name": "Numbers", "column_name": "Value",
+                "null_percent": "0", "distinct_count": "3", "profile_status": "PROFILED",
+            }
+            write_csv(legacy, "13_Data_Profiling/COLUMN_PROFILE.csv", [{**common, "minimum_value": "10", "maximum_value": "2"}])
+            write_csv(native, "13_Data_Profiling/COLUMN_PROFILE.csv", [{**common, "minimum_value": "2", "maximum_value": "100", "extrema_semantics_version": "native-sql-v1"}])
+
+            result = compare_run_paths([load_run(legacy), load_run(native)])
+            row = result["categories"]["column_profiles"]["rows"][0]
+            self.assertEqual(row["status"], "UNCHANGED")
+            self.assertEqual(row["runs"]["A"]["minimum_value"], "[NOT_COMPARABLE_LEGACY_EXTREMA]")
+            self.assertEqual(row["runs"]["B"]["maximum_value"], "[NOT_COMPARABLE_LEGACY_EXTREMA]")
+            self.assertIn("legacy lexical/unknown", " ".join(result["warnings"]))
+
+    def test_native_v1_extrema_changes_remain_comparable(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            first = write_run(base, "1", "School", "safe-profile")
+            second = write_run(base, "2", "School", "safe-profile")
+            common = {
+                "schema_name": "dbo", "object_name": "Numbers", "column_name": "Value",
+                "null_percent": "0", "distinct_count": "3", "profile_status": "PROFILED",
+                "extrema_semantics_version": "native-sql-v1",
+            }
+            write_csv(first, "13_Data_Profiling/COLUMN_PROFILE.csv", [{**common, "minimum_value": "2", "maximum_value": "100"}])
+            write_csv(second, "13_Data_Profiling/COLUMN_PROFILE.csv", [{**common, "minimum_value": "-2", "maximum_value": "100"}])
+            row = compare_run_paths([load_run(first), load_run(second)])["categories"]["column_profiles"]["rows"][0]
+            self.assertEqual(row["status"], "CHANGED")
+            self.assertEqual(row["runs"]["A"]["minimum_value"], "2")
+            self.assertEqual(row["runs"]["B"]["minimum_value"], "-2")
 
 
 if __name__ == "__main__":

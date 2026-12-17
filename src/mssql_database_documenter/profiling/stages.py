@@ -10,12 +10,17 @@ from ..runtime import object_key as _object_key, quote_identifier as _qid
 from ..runtime import write_csv as _csv, write_markdown as _md
 from . import (
     SENSITIVE_CATEGORIES, build_sample_plan, known_row_estimate as _known_row_estimate,
-    evaluate_view_sample_eligibility, sample_failure_status, sanitize_sample_rows,
+    evaluate_run_data_read_safety,
+    sample_failure_status, sanitize_sample_rows,
     within_safety_threshold as _within_safety_threshold,
 )
 from .policy import (
     NUMERIC_TYPES, SKIP_PROFILE_TYPES, STRING_TYPES,
     mask as _mask, type_family as _type_family,
+)
+from .extrema import (
+    EXTREMA_SEMANTICS_VERSION, base_type_name, extrema_plan,
+    distribution_select_sql, extrema_select_sql, serialize_extremum,
 )
 
 
@@ -162,37 +167,16 @@ class ProfilingStagesMixin:
         for prop in self.data.get("extended_properties", []):
             prop_key = (str(prop.get("schema_name") or ""), str(prop.get("object_name") or ""), str(prop.get("column_name") or ""))
             property_text[prop_key] = property_text.get(prop_key, "") + " " + str(prop.get("property_value") or "")
-        views_by_object = {
-            (
-                str(view.get("schema_name") or "").casefold(),
-                str(view.get("object_name") or "").casefold(),
-            ): view
-            for view in self.data.get("views", [])
-        }
-        dependency_discovery_complete = (
-            "dependencies" in self.data
-            and not any(
-                str(error.get("query_name") or "").casefold() == "dependencies"
-                for error in self.errors
-            )
-        )
         for (schema, obj, object_type), columns in sorted(columns_by_object.items()):
             key = f"{schema}.{obj}"
-            headers = [str(col["column_name"]) for col in sorted(columns, key=lambda item: int(item["column_id"]))]
+            ordered_columns = sorted(columns, key=lambda item: int(item["column_id"]))
+            safe_columns = [
+                col for col in ordered_columns
+                if not col.get("is_computed") and not col.get("is_hidden")
+            ]
+            headers = [str(col["column_name"]) for col in safe_columns]
             primary_keys = [row for row in self.data.get("primary_keys", []) if row.get("schema_name") == schema and row.get("object_name") == obj]
             indexes = [row for row in self.data.get("indexes", []) if row.get("schema_name") == schema and row.get("object_name") == obj]
-            view_eligibility = None
-            if object_type.strip().upper() == "VIEW":
-                view_eligibility = evaluate_view_sample_eligibility(
-                    current_database=self.database,
-                    schema_name=schema,
-                    object_name=obj,
-                    view=views_by_object.get((schema.casefold(), obj.casefold())),
-                    dependencies=self.data.get("dependencies", ()),
-                    static_references=self.data.get("static_references", ()),
-                    synonyms=self.data.get("synonyms", ()),
-                    dependency_discovery_complete=dependency_discovery_complete,
-                )
             plan = build_sample_plan(
                 schema_name=schema, object_name=obj, object_type=object_type,
                 requested_rows=self.mode_policy.sample_row_limit,
@@ -201,7 +185,10 @@ class ProfilingStagesMixin:
                 estimated_rows=_known_row_estimate(sizes, key),
                 profile_large_table_threshold=self.mode_policy.profile_row_threshold,
                 primary_keys=primary_keys, indexes=indexes,
-                view_eligibility=view_eligibility,
+                read_safety=evaluate_run_data_read_safety(
+                    self, schema_name=schema, object_name=obj, object_type=object_type,
+                ),
+                projection_columns=headers,
             )
             raw_rows: list[dict[str, Any]] = []
             status = plan.status
@@ -246,6 +233,8 @@ class ProfilingStagesMixin:
                 "ordering_strategy": plan.ordering_strategy, "status": status,
                 "eligibility_reason": plan.eligibility_reason,
                 "eligibility_evidence": plan.eligibility_evidence,
+                "projected_column_count": len(headers),
+                "omitted_computed_or_hidden_column_count": len(ordered_columns) - len(headers),
                 "masked_sensitive_column_count": sanitized.masked_sensitive_column_count,
             })
         self.data["masking"] = masking_rows
@@ -263,11 +252,14 @@ class ProfilingStagesMixin:
             property_text[prop_key] = property_text.get(prop_key, "") + " " + str(prop.get("property_value") or "")
         profile_rows: list[dict[str, Any]] = []
         low_cardinality_rows: list[dict[str, Any]] = []
+        safety_by_table = {}
         for column in self.data["columns"]:
             if column.get("object_type") != "USER_TABLE":
                 continue
             schema, table, name = str(column["schema_name"]), str(column["object_name"]), str(column["column_name"])
             dtype = str(column.get("data_type") or "").lower()
+            system_dtype = str(column.get("system_data_type") or "").lower()
+            base_dtype = base_type_name(dtype, system_dtype)
             description = property_text.get((schema, table, name), "")
             classification = self.classify_column(
                 name, schema=schema, table=table, extended_property=description,
@@ -291,33 +283,70 @@ class ProfilingStagesMixin:
                 "true_count": "", "false_count": "",
                 "candidate_unique": "", "all_null": "", "constant_value": "",
                 "profile_status": "",
+                "read_safety_reason": "",
+                "extrema_status": "NOT_ATTEMPTED",
+                "extrema_semantics": "NOT_APPLICABLE",
+                "extrema_semantics_version": EXTREMA_SEMANTICS_VERSION,
+                "extrema_base_type": base_dtype,
+                "extrema_serialization": "OMITTED",
+                "extrema_reason": "Profiling was not attempted.",
+                "minimum_value_source_utf16_units": "",
+                "maximum_value_source_utf16_units": "",
+                "extrema_truncated": False,
             }
             if known_estimate is None:
                 base["profile_status"] = "SKIPPED_ROW_ESTIMATE_UNAVAILABLE"
+                base["extrema_reason"] = "A trustworthy row estimate was unavailable."
             elif not _within_safety_threshold(sizes, table_key, self.mode_policy.profile_row_threshold):
                 base["profile_status"] = "SKIPPED_FOR_SAFETY_LARGE_TABLE"
-            elif dtype in SKIP_PROFILE_TYPES:
+                base["extrema_reason"] = "The table exceeds the configured profiling threshold."
+            elif base_dtype in SKIP_PROFILE_TYPES or column.get("is_assembly_type") in {True, 1, "1", "true", "True"}:
                 base["profile_status"] = "SKIPPED_FOR_SAFETY_OR_TYPE"
+                base["extrema_status"] = "UNSUPPORTED_TYPE"
+                base["extrema_semantics"] = "UNSUPPORTED"
+                base["extrema_reason"] = f"Profiling remains disabled for SQL type {base_dtype or dtype or 'UNKNOWN'}."
             elif column.get("is_computed"):
                 base["profile_status"] = "SKIPPED_COMPUTED"
+                base["extrema_reason"] = "Computed columns remain outside the profiling policy."
             else:
+                safety = safety_by_table.setdefault(
+                    table_key,
+                    evaluate_run_data_read_safety(
+                        self, schema_name=schema, object_name=table,
+                        object_type="USER_TABLE",
+                    ),
+                )
+                if not safety.allowed:
+                    base["profile_status"] = safety.status
+                    base["read_safety_reason"] = safety.reason_text
+                    base["extrema_reason"] = safety.reason_text
+                    profile_rows.append(base)
+                    continue
                 qcol = _qid(name)
+                plan = extrema_plan(qcol, dtype, system_dtype)
+                base.update({
+                    "extrema_status": "PENDING" if plan.supported else "UNSUPPORTED_TYPE",
+                    "extrema_semantics": plan.semantics,
+                    "extrema_base_type": plan.base_type,
+                    "extrema_serialization": plan.serialization,
+                    "extrema_reason": plan.reason,
+                })
                 extras = []
-                if dtype in STRING_TYPES:
+                if base_dtype in STRING_TYPES:
                     extras.extend((
                         f"SUM(CASE WHEN {qcol} = '' THEN 1 ELSE 0 END) AS empty_string_count",
                         f"SUM(CASE WHEN {qcol} IS NOT NULL AND LTRIM(RTRIM({qcol})) = '' THEN 1 ELSE 0 END) AS whitespace_string_count",
                         f"MIN(LEN({qcol})) AS minimum_length", f"MAX(LEN({qcol})) AS maximum_length",
                     ))
-                if dtype in NUMERIC_TYPES or dtype == "bit":
+                if base_dtype in NUMERIC_TYPES or base_dtype == "bit":
                     extras.append(f"SUM(CASE WHEN {qcol} = 0 THEN 1 ELSE 0 END) AS zero_count")
-                if dtype in NUMERIC_TYPES:
+                if base_dtype in NUMERIC_TYPES:
                     extras.extend((
                         f"SUM(CASE WHEN {qcol} < 0 THEN 1 ELSE 0 END) AS negative_count",
                         f"AVG(CONVERT(float, {qcol})) AS average_numeric",
                         f"STDEV(CONVERT(float, {qcol})) AS standard_deviation_numeric",
                     ))
-                if dtype == "bit":
+                if base_dtype == "bit":
                     extras.extend((
                         f"SUM(CASE WHEN {qcol} = 1 THEN 1 ELSE 0 END) AS true_count",
                         f"SUM(CASE WHEN {qcol} = 0 THEN 1 ELSE 0 END) AS false_count",
@@ -327,13 +356,34 @@ class ProfilingStagesMixin:
                 sql = (
                     f"SELECT COUNT_BIG(*) AS total_rows, COUNT_BIG({qcol}) AS non_null_count, "
                     f"{distinct_sql} AS distinct_count, "
-                    f"MIN(CONVERT(nvarchar(4000), {qcol})) AS minimum_value, "
-                    f"MAX(CONVERT(nvarchar(4000), {qcol})) AS maximum_value{extra_sql} "
+                    f"{extrema_select_sql(plan)}{extra_sql} "
                     f"FROM {_qid(schema)}.{_qid(table)}"
                 )
                 result = self.fetch_dynamic(sql, prompt="07", stage="column_profile", schema=schema, obj=table, query_name=name)
                 if result:
                     first = dict(result[0])
+                    try:
+                        first["minimum_value"] = serialize_extremum(first.get("minimum_value"), plan)
+                        first["maximum_value"] = serialize_extremum(first.get("maximum_value"), plan)
+                    except (TypeError, ValueError) as exc:
+                        first["minimum_value"] = ""
+                        first["maximum_value"] = ""
+                        base["extrema_status"] = "SERIALIZATION_ERROR"
+                        base["extrema_reason"] = f"Native extrema were omitted: {type(exc).__name__}."
+                    else:
+                        if not plan.supported:
+                            base["extrema_status"] = "UNSUPPORTED_TYPE"
+                        elif int(first.get("non_null_count") or 0) == 0:
+                            base["extrema_status"] = "NO_NON_NULL_VALUES"
+                            base["extrema_reason"] = "The table is empty or every value in this column is NULL."
+                        else:
+                            base["extrema_status"] = "AVAILABLE"
+                            minimum_units = int(first.get("minimum_value_source_utf16_units") or 0)
+                            maximum_units = int(first.get("maximum_value_source_utf16_units") or 0)
+                            base["extrema_truncated"] = minimum_units > 4000 or maximum_units > 4000
+                            if base["extrema_truncated"]:
+                                base["extrema_status"] = "AVAILABLE_BOUNDED_TRUNCATED"
+                                base["extrema_reason"] = "Native SQL ordering was preserved; one or both serialized text extrema were bounded to 4000 UTF-16 code units."
                     classification = self.classify_column(
                         name, schema=schema, table=table, extended_property=description,
                         values=(first.get("minimum_value"), first.get("maximum_value")),
@@ -357,12 +407,21 @@ class ProfilingStagesMixin:
                     base["all_null"] = int(first["non_null_count"]) == 0
                     base["constant_value"] = (distinct_count <= 1 and non_null > 0) if distinct_count is not None else "NOT_EVALUATED"
                     base["profile_status"] = "PROFILED"
-                    if self.mode_policy.low_cardinality_limit and distinct_count is not None and distinct_count <= self.mode_policy.low_cardinality_limit:
+                    if plan.supported and self.mode_policy.low_cardinality_limit and distinct_count is not None and distinct_count <= self.mode_policy.low_cardinality_limit:
+                        distribution_limit = self.mode_policy.low_cardinality_limit + 1
                         distribution_sql = (
-                            f"SELECT CONVERT(nvarchar(4000), {qcol}) AS value, COUNT_BIG(*) AS value_count "
+                            f"SELECT TOP ({distribution_limit}) {distribution_select_sql(plan, qcol)}, COUNT_BIG(*) AS value_count "
                             f"FROM {_qid(schema)}.{_qid(table)} GROUP BY {qcol} ORDER BY value_count DESC"
                         )
                         distribution = self.fetch_dynamic(distribution_sql, prompt="07", stage="low_cardinality", schema=schema, obj=table, query_name=name)
+                        distribution = [
+                            {
+                                **item,
+                                "value": serialize_extremum(item.get("value"), plan),
+                                "value_truncated": int(item.get("value_source_utf16_units") or 0) > 4000,
+                            }
+                            for item in distribution
+                        ]
                         classification = self.classify_column(
                             name, schema=schema, table=table, extended_property=description,
                             values=(item.get("value") for item in distribution),
@@ -381,12 +440,16 @@ class ProfilingStagesMixin:
                                 "sensitivity_confidence": classification.confidence,
                                 "sensitivity_evidence": classification.evidence,
                                 "value": _mask(value_row.get("value"), category, self.mask_salt, self.settings.profile_mask_sensitive_data),
+                                "value_source_utf16_units": value_row.get("value_source_utf16_units", ""),
+                                "value_truncated": value_row.get("value_truncated", False),
                                 "value_count": value_row.get("value_count"),
                                 "total_rows": first["total_rows"],
                                 "value_percent": round((int(value_row.get("value_count") or 0) * 100.0 / total), 4) if total else 0.0,
                             })
                 else:
                     base["profile_status"] = "ERROR_RECORDED"
+                    base["extrema_status"] = "ERROR_RECORDED"
+                    base["extrema_reason"] = "The profiling query returned no result row; the error/limitation record is authoritative."
             profile_rows.append(base)
         self.data["column_profile"] = profile_rows
         self.data["low_cardinality_values"] = low_cardinality_rows
@@ -407,21 +470,33 @@ class ProfilingStagesMixin:
             estimated_rows: int | str = known_estimate if known_estimate is not None else ""
             row_count: int | str = estimated_rows
             row_count_type = "ESTIMATED"
+            exact_count_status = "NOT_REQUESTED_OR_OUTSIDE_THRESHOLD"
+            read_safety_reason = ""
             if (
                 self.mode_policy.exact_counts
                 and _within_safety_threshold(sizes, key, self.mode_policy.exact_count_ceiling)
             ):
                 schema_name, object_name = key.split(".", 1)
-                exact = self.fetch_dynamic(
-                    f"SELECT COUNT_BIG(*) AS exact_rows FROM {_qid(schema_name)}.{_qid(object_name)}",
-                    prompt="06", stage="exact_row_count", schema=schema_name, obj=object_name,
-                    query_name="configured_exact_row_count",
+                safety = evaluate_run_data_read_safety(
+                    self, schema_name=schema_name, object_name=object_name,
+                    object_type="USER_TABLE",
                 )
-                if exact:
-                    row_count = int(exact[0].get("exact_rows") or 0)
-                    row_count_type = "EXACT"
-                    size["row_count"] = row_count
-                    size["row_count_type"] = row_count_type
+                if not safety.allowed:
+                    exact_count_status = safety.status
+                    read_safety_reason = safety.reason_text
+                else:
+                    exact = self.fetch_dynamic(
+                        f"SELECT COUNT_BIG(*) AS exact_rows FROM {_qid(schema_name)}.{_qid(object_name)}",
+                        prompt="06", stage="exact_row_count", schema=schema_name, obj=object_name,
+                        query_name="configured_exact_row_count",
+                    )
+                    exact_count_status = "EXECUTED_EMPTY"
+                    if exact:
+                        row_count = int(exact[0].get("exact_rows") or 0)
+                        row_count_type = "EXACT"
+                        exact_count_status = "EXACT"
+                        size["row_count"] = row_count
+                        size["row_count_type"] = row_count_type
             family_counts = {family: 0 for family in ("STRING", "NUMERIC", "DATE_TIME", "BINARY", "OTHER")}
             for col in cols:
                 family_counts[_type_family(str(col.get("data_type") or ""))] += 1
@@ -438,6 +513,8 @@ class ProfilingStagesMixin:
                 "other_type_columns": family_counts["OTHER"],
                 "large_object_columns": sum(str(c.get("data_type", "")).lower() in SKIP_PROFILE_TYPES for c in cols),
                 "evidence_type": "FACT", "row_count_type": row_count_type,
+                "exact_count_status": exact_count_status,
+                "read_safety_reason": read_safety_reason,
             })
         self.data["table_shape"] = rows
         self.data["table_sizes"] = list(sizes.values())

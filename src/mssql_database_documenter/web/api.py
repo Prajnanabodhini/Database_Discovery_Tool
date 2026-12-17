@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 import json
 from pathlib import Path
 from typing import Any
@@ -10,6 +9,7 @@ from typing import Any
 from flask import Blueprint, current_app, jsonify, request
 
 from ..config import VALID_MODES
+from ..comparison import load_run
 from ..connection import connect
 from ..fullrun import run_all
 from ..git_export import create_git_export
@@ -30,11 +30,10 @@ def _browser(): return current_app.extensions["documenter_browser"]
 def _jobs(): return current_app.extensions["documenter_jobs"]
 
 
-def _selected_settings(database: str, mode: str):
+def _selected_settings(database: object | None, mode: str):
     settings = _settings()
-    if database and database not in settings.databases: raise ValueError("Database is not in the configured allowlist")
     if mode not in VALID_MODES: raise ValueError("Invalid discovery mode")
-    selected = replace(settings, databases=(database,) if database else settings.databases, discovery_mode=mode)
+    selected = settings.with_database_override(database).with_mode_override(mode)
     resolve_mode_policy(selected)
     return selected
 
@@ -59,15 +58,33 @@ def _target(action: str, settings):
             raise ValueError("Action is not a discovery action")
         roots = run_all(settings, progress_callback=update, cancel_requested=job.cancel_event.is_set)
         warning_count = 0
+        run_lifecycle = []
         for root in roots:
-            summary_path = root / "00_Run_Metadata" / "run_summary.json"
-            if summary_path.is_file():
-                summary = json.loads(summary_path.read_text(encoding="utf-8-sig"))
+            try:
+                summary = load_run(root).summary
                 count = int(summary.get("warning_error_count") or 0)
                 warning_count += count
+                run_lifecycle.append({
+                    "run_directory": str(root),
+                    "terminal_state": summary.get("terminal_state", "UNKNOWN_LEGACY"),
+                    "operation_status": summary.get("operation_status", "UNKNOWN"),
+                    "discovery_completeness": summary.get("discovery_completeness", "UNKNOWN"),
+                    "completion_coverage": summary.get("completion_coverage", "UNKNOWN"),
+                    "stop_reason": summary.get("stop_reason", ""),
+                })
                 if count:
                     job.warnings.append(f"{summary.get('database', root.parent.name)} recorded {count} warning/error item(s)")
-        return {"run_directories": [str(path) for path in roots], "warning_count": warning_count}
+            except (OSError, ValueError, json.JSONDecodeError):
+                run_lifecycle.append({
+                    "run_directory": str(root), "terminal_state": "UNKNOWN_LEGACY",
+                    "operation_status": "UNKNOWN", "discovery_completeness": "UNKNOWN",
+                    "completion_coverage": "UNKNOWN", "stop_reason": "RUN_SUMMARY_UNAVAILABLE",
+                })
+        return {
+            "run_directories": [str(path) for path in roots],
+            "run_lifecycle": run_lifecycle,
+            "warning_count": warning_count,
+        }
     return execute
 
 
@@ -112,12 +129,15 @@ def start_named_job(action: str):
             return jsonify({"error": str(exc)}), 409 if isinstance(exc, JobConflictError) else 400
         return jsonify(job.public()), 202
 
-    database = str(payload.get("database") or "")
+    database = payload.get("database") if "database" in payload else None
     action_modes = {"metadata": "metadata", "metadata+logic": "metadata+logic", "safe-profile": "safe-profile", "full-readonly": "full-readonly", "dry-run": "metadata", "test-connection": "metadata"}
     mode = action_modes[action]
     try:
         selected = _selected_settings(database, mode)
-        job = _jobs().start(action, database or ", ".join(_settings().databases), mode, _target(action, selected))
+        if action != "dry-run":
+            selected.validate_for_connection()
+        label = ", ".join(selected.selected_databases()) or "OFFLINE"
+        job = _jobs().start(action, label, mode, _target(action, selected))
     except (ValueError, JobConflictError) as exc: return jsonify({"error": str(exc)}), 409 if isinstance(exc, JobConflictError) else 400
     return jsonify(job.public()), 202
 
