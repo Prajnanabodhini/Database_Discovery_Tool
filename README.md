@@ -4,23 +4,21 @@ A generic, strictly read-only SQL Server discovery and documentation engine with
 
 The v3 interface preserves the v2 discovery engine and evidence contract. It adds presentation and orchestration; it does not add arbitrary SQL, shell execution, stored-program execution, or database mutation.
 
-## Current v3.1.2 freeze status
+## Current v3.1.3 remediation candidate status
 
-The v3.1.1 readiness declaration and its test, CI, and live-database evidence are
-historical. A later audit identified eight findings addressed by the active v3.1.2
-remediation candidate, package version `0.3.2`.
+The authorized product target is v3.1.3, package version `0.3.3`. This identifies
+the current source candidate; it is not a release, freeze, merge, tag, deployment,
+database-operation, or evidence-publication approval. Prompts 11-17 still own the
+fresh complete offline suite, exact-SHA Windows CI, separately authorized DB1/DB2
+validation, approved private offline smoke, and independent final freeze decision.
 
-The independent final fine-comb closed all 113 mandatory v3.1.2 acceptance
-criteria. **MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE.** Exact offline,
-Windows CI, separately authorized DB1/DB2, publication, regeneration, comparison
-and accepted limitation evidence is recorded in `V3_1_2_REMEDIATION_REPORT.md`.
-The recommendation becomes effective only when the bounded final documentation
-checkpoint passes Windows CI on its exact SHA.
-
-This is a source freeze recommendation, not authorization to merge, tag, release,
-deploy, publish runtime evidence, change a database, or schedule a production
-maintenance window. Historical and current `output/` and `git_export/` evidence
-remains private and ignored unless a separate reviewed publication is authorized.
+The earlier v3.1.2 fine-comb and its 113 PASS results are historical evidence only.
+Its recorded verdict, **MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE**, remains
+unchanged in `V3_1_2_REMEDIATION_REPORT.md`; the v3.1.3 audit reopened five risks and
+does not imply that a historical exposure occurred. Historical prompt packs, reports,
+run manifests, checksums, `output/`, and `git_export/` evidence are not migrated or
+relabelled. Runtime evidence remains private unless a separate reviewed publication
+is explicitly authorized.
 
 ## Install
 
@@ -98,6 +96,27 @@ The modes are cumulative but materially distinct:
   relationship limits plus optional exact counts. Non-overridable hard ceilings still
   apply, and this mode requires an approved execution window.
 
+For the v3.1.3 remediation validation sequence, `full-readonly` live execution is
+excluded. After offline candidate and exact-SHA CI gates, each configured target is
+authorized separately: DB1 metadata, metadata+logic, then a separately authorized
+safe-profile; DB2 follows only after DB1 review. Approved snapshots are compared
+offline. Export/regeneration remains explicit and private, followed by the final CI
+and freeze gates. Product support for `full-readonly` does not authorize its use.
+
+Every physical data read requires a complete, exact root and projection proof through
+local dependency evidence. Missing roots, unresolved or ambiguous columns, incomplete
+catalogues, RLS, external/remote leaves, unsafe computed chains, and traversal limits
+deny before a driver data call. A safe direct physical projection may remain eligible
+when an unrelated computed expression is unsafe. Metadata can still be useful when a
+data read is denied, and the denial reason remains evidence rather than a fabricated
+empty result.
+
+Database selection requires the exact configured identity and a dedicated
+least-privilege reader with the required metadata visibility. `ApplicationIntent=ReadOnly`
+is defense in depth, not a permission boundary: the configured principal, SELECT-only
+guard, allowlist, mode policy, timeouts, rollback/close lifecycle, and operator
+authorization remain mandatory.
+
 Every run persists its effective `resolved_mode_policy` in run configuration, summary,
 and manifest evidence, so the label can be checked against the work actually allowed.
 
@@ -170,6 +189,12 @@ rejects unsafe evidence.
 - A Git export is created only through the explicit Git-export action. It is built in isolated staging from positively contracted structural CSV fields, policy-transformed profile/sample evidence, and regenerated publication summaries; unsupported local derivatives are omitted with recorded reasons.
 - Local output is canonical working evidence and can retain policy-approved profile extrema or distribution labels. It is not automatically safe to publish.
 - Git export applies the separate `GIT_EXPORT_PROFILE_VALUE_POLICY`. The secure default, `mask_unknown_text`, pseudonymizes unknown textual profile values and redacts binary values in the staged copy; `aggregate_only` withholds extrema and distribution labels while retaining counts and aggregate metrics. A `raw` profile-value policy is not supported.
+- Publication contract `3` and `typed-profile-v1` admit a retained typed value only
+  when its authoritative identity, classification, SQL/base type, native semantics,
+  serializer, status, range/precision and source provenance agree. The exporter verifies
+  the complete lifecycle-v1 source, exact manifest inventory and non-circular checksum
+  inventory before staging; the independent verifier reparses the staged bytes. Missing,
+  legacy, stale, malformed, conflicting or ambiguous proof is withheld or rejected.
 - `GIT_EXPORT_SAMPLE_POLICY=exclude` omits sample payloads. `masked_only` transforms every nonempty cell under a publication-only contract: credentials and binary cells are redacted, all other cells receive an ephemeral export-scoped `[PUBMASK:…]` pseudonym, and blank/null cells remain blank. Local `Non-sensitive`, `Unknown`, missing, invalid, or already-masked classifications never authorize a raw published cell. The ephemeral secret is not persisted, and tokens do not promise anonymity or stable linkage across exports.
 - Local Markdown/HTML/object documentation, SQL definitions, free-text metadata, errors, comparison output, and offline regenerated reports are not automatically Git safe and are not copied merely because of their extension. Unknown or legacy representations are omitted or rejected fail-closed.
 - Git-export masking is a conservative publication boundary, not proof of absolute de-identification. Schema/object names, aggregates, and deterministic pseudonyms can still disclose information. Review the policy, omissions, verifier result, and checksums, and require human approval before public sharing.
@@ -194,20 +219,22 @@ Global totals cover every category row; category totals cover that category or i
 current filtered rows. Primary-status totals add up to row counts, while interval/event
 occurrences may exceed row counts because one object can have several events.
 
-New runs persist `00_Run_Metadata/EVIDENCE_AVAILABILITY.json`, a versioned category
-contract that records state, reason, provenance, artifact presence, and whether empty
-evidence can support absence. New contracts also carry a one-way visibility-scope
-fingerprint so changed reader identities cannot silently look like object removal; the
-raw login is not stored. Legacy runs are inferred conservatively: a header-only
-placeholder or missing file without completed-stage proof is `UNKNOWN_LEGACY`, not a
-queried empty result. `ADDED` and `REMOVED` require complete evidence on the absent
-side; skipped modes, inaccessible/failed/partial categories, cancelled runs, and
-uncertain legacy evidence produce `NOT_COMPARABLE`. Availability accompanies browser,
-JSON, CSV, and static HTML results.
+New runs persist `00_Run_Metadata/EVIDENCE_AVAILABILITY.json` under
+`comparison-evidence-availability-v2`. Category, identity, row and per-field evidence
+records state, reason, provenance, artifact/schema validity, mode, threshold, count and
+metric semantics. A header-only placeholder, failed field, missing or malformed file,
+inaccessible catalogue, skipped mode, partial/cancelled run or legacy contract cannot
+prove absence or a comparable value.
 
-Comparison JSON schema v5 adds `availability_evidence` and per-row/pair evidence.
-The earlier category `availability` boolean map remains for compatibility and means
-artifact presence only; it must not be used to infer absence or comparability.
+Comparison JSON schema 7 also carries `comparison-source-identity-v1`, pair context,
+availability evidence and `sql-definition-exact-v1`. Known matching source identities
+with increasing timestamps may form history. Known different identities are compared
+structurally; directly observed compatible fields can be useful, but chronology,
+migration causality and business equivalence are not inferred. A one-side observation
+is `PRESENT_ONLY...OBSERVED` unless the other side has positive compatible coverage;
+only then can a source-relative `ONLY_IN` or supported historical absence be claimed.
+Legacy v3.1.2/missing/unknown contracts remain readable conservatively and are never
+upgraded or rewritten in place.
 
 JSON and CSV are the canonical machine-readable comparison outputs. Exported HTML is a
 fully server-rendered human-readable report containing run metadata, warnings, scoped

@@ -22,13 +22,13 @@ from .redaction import redact_text
 
 
 _CATALOGUES = (
-    ("Tables", "04_Tables/TABLE_CATALOGUE.csv"),
-    ("Columns", "05_Columns/COLUMN_CATALOGUE.csv"),
-    ("Views", "10_Views/VIEW_CATALOGUE.csv"),
-    ("Procedures", "11_Programmable_Objects/STORED_PROCEDURES.csv"),
-    ("Functions", "11_Programmable_Objects/FUNCTIONS.csv"),
-    ("Triggers", "11_Programmable_Objects/TRIGGERS.csv"),
-    ("Discovery errors", "00_Run_Metadata/DISCOVERY_ERRORS.csv"),
+    ("Tables", ("04_Tables/TABLE_CATALOGUE.csv",)),
+    ("Columns", ("05_Columns/COLUMN_CATALOGUE.csv",)),
+    ("Views", ("08_Views/VIEW_CATALOGUE.csv", "10_Views/VIEW_CATALOGUE.csv")),
+    ("Procedures", ("09_Stored_Procedures/STORED_PROCEDURE_CATALOGUE.csv", "11_Programmable_Objects/STORED_PROCEDURES.csv")),
+    ("Functions", ("10_Functions/FUNCTION_CATALOGUE.csv", "11_Programmable_Objects/FUNCTIONS.csv")),
+    ("Triggers", ("11_Triggers/TRIGGER_CATALOGUE.csv", "11_Programmable_Objects/TRIGGERS.csv")),
+    ("Discovery errors", ("00_Run_Metadata/DISCOVERY_ERRORS.csv",)),
 )
 
 
@@ -50,17 +50,30 @@ def _source_inventory(root: Path) -> list[dict[str, object]]:
 
 def _catalogue_counts(snapshot: RunSnapshot) -> list[dict[str, object]]:
     result: list[dict[str, object]] = []
-    for label, relative in _CATALOGUES:
+    for label, candidates in _CATALOGUES:
+        relative = next((item for item in candidates if (snapshot.root / item).is_file()), candidates[0])
         path = snapshot.root / relative
         if not path.is_file():
-            result.append({"label": label, "artifact": relative, "rows": "NOT AVAILABLE"})
+            result.append({
+                "label": label, "artifact": relative, "rows": "NOT AVAILABLE",
+                "contract": "NOT_AVAILABLE",
+                "reason": "No current or recognized legacy catalogue artifact is present.",
+            })
             continue
         try:
             with path.open("r", encoding="utf-8-sig", newline="") as handle:
                 rows: int | str = sum(1 for _ in csv.DictReader(handle))
         except (OSError, csv.Error, UnicodeError):
             rows = "UNREADABLE"
-        result.append({"label": label, "artifact": relative, "rows": rows})
+        current = relative == candidates[0]
+        result.append({
+            "label": label, "artifact": relative, "rows": rows,
+            "contract": "CURRENT" if current else "LEGACY_FALLBACK",
+            "reason": (
+                "Current canonical catalogue path selected."
+                if current else "Recognized historical path selected read-only; no source file was moved or upgraded."
+            ),
+        })
     return result
 
 
@@ -113,11 +126,11 @@ def _write_reports(
         "",
         "## Catalogue coverage",
         "",
-        "| Category | Canonical artifact | Rows |",
-        "|---|---|---:|",
+        "| Category | Canonical artifact | Contract | Rows | Reason |",
+        "|---|---|---|---:|---|",
     ]
     markdown_lines.extend(
-        f"| {_redacted(item['label'], sensitive_values)} | `{_redacted(item['artifact'], sensitive_values)}` | {item['rows']} |"
+        f"| {_redacted(item['label'], sensitive_values)} | `{_redacted(item['artifact'], sensitive_values)}` | {_redacted(item['contract'], sensitive_values)} | {item['rows']} | {_redacted(item['reason'], sensitive_values)} |"
         for item in counts
     )
     markdown_lines.extend([
@@ -152,10 +165,12 @@ def _write_reports(
     markdown_path.write_text("\n".join(markdown_lines) + "\n", encoding="utf-8")
 
     count_rows = "".join(
-        "<tr><td>{}</td><td><code>{}</code></td><td>{}</td></tr>".format(
+        "<tr><td>{}</td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>".format(
             escape(_redacted(item["label"], sensitive_values)),
             escape(_redacted(item["artifact"], sensitive_values)),
+            escape(_redacted(item["contract"], sensitive_values)),
             escape(str(item["rows"])),
+            escape(_redacted(item["reason"], sensitive_values)),
         )
         for item in counts
     )
@@ -175,7 +190,7 @@ def _write_reports(
 <dt>Database</dt><dd>{escape(database)}</dd><dt>Run ID</dt><dd>{escape(run_id)}</dd>
 <dt>Mode</dt><dd>{escape(mode)}</dd><dt>Status</dt><dd>{escape(status)}</dd>
 <dt>Canonical source files verified</dt><dd>{len(inventory)}</dd></dl></section>
-<section><h2>Catalogue coverage</h2><table><thead><tr><th>Category</th><th>Canonical artifact</th><th>Rows</th></tr></thead><tbody>{count_rows}</tbody></table></section>
+<section><h2>Catalogue coverage</h2><table><thead><tr><th>Category</th><th>Canonical artifact</th><th>Contract</th><th>Rows</th><th>Reason</th></tr></thead><tbody>{count_rows}</tbody></table></section>
 <section><h2>Canonical executive summary</h2><pre>{escape(canonical_summary)}</pre></section>
 <section><h2>Canonical discovery coverage</h2><pre>{escape(coverage)}</pre></section>
 <section><h2>Canonical warnings</h2><ul>{warning_items}</ul></section>

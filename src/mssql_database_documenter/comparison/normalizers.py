@@ -40,6 +40,11 @@ def stable_key(value: Any) -> str:
     return unicodedata.normalize("NFKC", stable_text(value)).strip().casefold()
 
 
+def exact_identity_key(value: Any) -> str:
+    """Trim identity transport padding while preserving case and distinct Unicode text."""
+    return unicodedata.normalize("NFC", stable_text(value)).strip()
+
+
 def number(value: Any) -> float | None:
     if value in (None, "", "None", "NULL"):
         return None

@@ -4,10 +4,40 @@ from __future__ import annotations
 
 import csv
 from pathlib import Path
+import re
 from typing import Iterable, Mapping
 
 
-PUBLICATION_CONTRACT_VERSION = "2"
+PUBLICATION_CONTRACT_VERSION = "3"
+TYPED_PROFILE_VALUE_CONTRACT_VERSION = "typed-profile-v1"
+TYPED_PROFILE_PROVENANCE_VERSION = "native-sql-v1"
+_FORMULA_PREFIX = re.compile(r"^[\s\x00-\x1f]*")
+
+# Declarative representation specification shared by the producer and the
+# independent staged verifier.  Each boundary implements its own validation
+# against this specification and inspects the bytes available at that boundary.
+TYPED_PROFILE_VALUE_SPECS: dict[str, dict[str, object]] = {
+    "bit": {
+        "family": "bit", "serialization": "BOOLEAN_0_OR_1",
+        "semantics": "BIT_AS_TINYINT_NATIVE_ORDER",
+    },
+    "tinyint": {"family": "integer", "serialization": "EXACT_INTEGER_TEXT", "minimum": 0, "maximum": 255},
+    "smallint": {"family": "integer", "serialization": "EXACT_INTEGER_TEXT", "minimum": -32768, "maximum": 32767},
+    "int": {"family": "integer", "serialization": "EXACT_INTEGER_TEXT", "minimum": -2147483648, "maximum": 2147483647},
+    "bigint": {"family": "integer", "serialization": "EXACT_INTEGER_TEXT", "minimum": -9223372036854775808, "maximum": 9223372036854775807},
+    "decimal": {"family": "decimal", "serialization": "EXACT_DECIMAL_TEXT"},
+    "numeric": {"family": "decimal", "serialization": "EXACT_DECIMAL_TEXT"},
+    "money": {"family": "money", "serialization": "EXACT_DECIMAL_TEXT", "minimum": "-922337203685477.5808", "maximum": "922337203685477.5807", "scale": 4},
+    "smallmoney": {"family": "money", "serialization": "EXACT_DECIMAL_TEXT", "minimum": "-214748.3648", "maximum": "214748.3647", "scale": 4},
+    "float": {"family": "float", "serialization": "ROUND_TRIPPABLE_FLOAT_TEXT"},
+    "real": {"family": "real", "serialization": "ROUND_TRIPPABLE_FLOAT_TEXT"},
+    "date": {"family": "date", "serialization": "ISO_8601"},
+    "datetime": {"family": "datetime", "serialization": "ISO_8601"},
+    "datetime2": {"family": "datetime2", "serialization": "ISO_8601"},
+    "smalldatetime": {"family": "smalldatetime", "serialization": "ISO_8601"},
+    "datetimeoffset": {"family": "datetimeoffset", "serialization": "ISO_8601"},
+    "time": {"family": "time", "serialization": "ISO_8601"},
+}
 
 # Only these source representations may cross the publication boundary.  Each
 # CSV is projected to the listed columns, so legacy/free-text additions cannot
@@ -34,7 +64,7 @@ PUBLICATION_CSV_COLUMNS: dict[str, tuple[str, ...]] = {
     ),
     "05_columns/column_catalogue.csv": (
         "server_name", "database_name", "schema_name", "object_name", "object_type",
-        "object_id", "column_id", "column_name", "data_type", "max_length",
+        "object_id", "column_id", "column_name", "data_type", "system_data_type", "max_length",
         "precision", "scale", "collation_name", "is_nullable", "is_identity",
         "is_computed", "is_persisted", "is_rowguidcol", "is_sparse", "is_hidden",
         "generated_always_type_desc",
@@ -112,15 +142,28 @@ def is_sample_payload(path: Path) -> bool:
 
 def safe_csv_cell(value: object) -> str:
     text = "" if value is None else str(value)
-    return "'" + text if text.startswith(("=", "+", "-", "@")) else text
+    candidate = _FORMULA_PREFIX.sub("", text, count=1)
+    if text.startswith("'"):
+        decoded = text[1:]
+        decoded_candidate = _FORMULA_PREFIX.sub("", decoded, count=1)
+        if decoded_candidate.startswith(("=", "+", "-", "@")):
+            return text
+    return "'" + text if candidate.startswith(("=", "+", "-", "@")) else text
 
 
 def project_csv(source: Path, destination: Path, columns: tuple[str, ...]) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
     """Project one known CSV to approved columns and neutralize spreadsheet formulae."""
     with source.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
+        reader = csv.DictReader(handle, strict=True)
         source_fields = tuple(reader.fieldnames or ())
+        if (
+            not source_fields or any(not field for field in source_fields)
+            or len({field.casefold() for field in source_fields}) != len(source_fields)
+        ):
+            raise ValueError(f"Publication CSV has invalid or duplicate headers: {source.name}")
         rows = list(reader)
+    if any(None in row or any(row.get(field) is None for field in source_fields) for row in rows):
+        raise ValueError(f"Publication CSV has a row-width mismatch: {source.name}")
     selected = tuple(column for column in columns if column in source_fields)
     if not selected:
         raise ValueError(f"Publication CSV has no recognized columns: {source.name}")
@@ -143,10 +186,17 @@ def render_publication_readme(policy: Mapping[str, object]) -> str:
         "# Privacy-controlled Git handoff\n\n"
         "This directory is a publication-specific derivative, not the canonical local run.\n\n"
         f"- Publication contract: `{PUBLICATION_CONTRACT_VERSION}`\n"
+        f"- Typed profile-value contract: `{TYPED_PROFILE_VALUE_CONTRACT_VERSION}`\n"
         f"- Sample policy: `{markdown_escape(policy.get('sample_policy', ''))}`\n"
         f"- Profile-value policy: `{markdown_escape(policy.get('profile_value_policy', ''))}`\n"
         f"- Source artifacts copied or transformed: {int(policy.get('source_artifacts_published', 0))}\n"
         f"- Source artifacts omitted: {int(policy.get('source_artifacts_omitted', 0))}\n\n"
+        "Publication flow: admit the contained completed source by manifest and checksums; "
+        "project only positively contracted fields into an isolated stage; transform profile/sample "
+        "values under the selected policies; independently verify the actual staged bytes, inventory, "
+        "checksums and deterministic derivatives; then atomically publish the verified stage.\n\n"
+        "The canonical source manifest, actual inventory, and SHA-256 records were verified before staging. "
+        "Malformed or unproved typed extrema and distribution labels are masked or withheld.\n\n"
         "When `masked_only` is selected, every nonempty sample cell is redacted or receives "
         "an ephemeral export-scoped `PUBMASK` pseudonym regardless of local classification. "
         "The key is not persisted, and tokens do not promise anonymity or cross-export linkage.\n\n"
@@ -196,4 +246,6 @@ __all__ = (
     "PUBLICATION_CSV_COLUMNS", "expected_export_paths", "is_sample_payload",
     "normalized_path", "project_csv", "render_publication_readme",
     "render_structure_summary", "safe_csv_cell",
+    "TYPED_PROFILE_PROVENANCE_VERSION", "TYPED_PROFILE_VALUE_CONTRACT_VERSION",
+    "TYPED_PROFILE_VALUE_SPECS",
 )

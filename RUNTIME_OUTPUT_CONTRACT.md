@@ -54,17 +54,27 @@ raw-sample policy, and pseudonymization is not anonymity.
 
 Final sensitivity is authoritative across `COLUMN_PROFILE.csv`,
 `LOW_CARDINALITY_VALUES.csv`, retained samples, and
-`SENSITIVITY_CLASSIFICATION.csv`. The `0.3.2` pipeline reconciles a stronger
+`SENSITIVITY_CLASSIFICATION.csv`. The `0.3.3` pipeline reconciles a stronger
 sample-derived classification into earlier profile evidence and masks affected values
 before the final audit. A failed audit leaves that run as local diagnostic evidence
 only and makes it ineligible for Git export.
 
-`GIT_EXPORT_POLICY.json` records the positive contract version, published and omitted
-source artifacts, policy counters, source-tree hashes, and the human-review requirement.
-Publication-only summaries are regenerated from contracted structured evidence. The
-staged manifest and checksum inventory are rebuilt and independently reconciled before
-atomic finalization. This does not claim absolute de-identification: schema/object names,
-aggregates, and deterministic pseudonyms can retain disclosure risk.
+`GIT_EXPORT_POLICY.json` records publication contract `3`, `typed-profile-v1`, native
+provenance version, published and omitted source artifacts, transformation counters,
+source-tree hashes and the human-review requirement. A typed value is retained only
+when column identity, final classification, declared/base type, native semantics,
+serializer, status, range/precision and authoritative provenance reconcile. Legacy,
+missing, stale, malformed, ambiguous or conflicting proof is masked, withheld or
+rejected.
+
+Source admission requires a lifecycle-v1 complete run whose manifest exactly matches
+the actual contained files and whose non-circular SHA-256 inventory exactly covers and
+validates them. Publication-only summaries are regenerated from contracted structured
+evidence. The isolated stage is independently reparsed; policy counters, derivatives,
+manifest and checksums must reconcile before atomic finalization. Failure creates no
+final target and does not alter canonical source bytes or an existing destination.
+This does not claim absolute de-identification: schema/object names, aggregates and
+pseudonyms can retain disclosure risk.
 
 ## Offline report regeneration
 
@@ -94,15 +104,27 @@ and references only; discovered definitions and job commands are never executed.
 Checksums show whether files changed after generation, but do not replace operator
 review or make historical evidence safe.
 
-`EVIDENCE_AVAILABILITY.json` is the additive, versioned comparison contract for new
-runs. Each category records its availability state and provenance independently of file
-existence. A one-way fingerprint of the database visibility identity supports scope
-comparison without persisting the login name. A passed producing stage plus all contracted artifacts can prove an empty
-catalogue; placeholder, partial, failed, skipped, inaccessible, or unknown legacy
-evidence cannot. Comparison exports retain these decisions and suppress unsupported
-addition/removal, numeric-delta, and definition-diff claims.
-Schema v5 preserves the legacy boolean `availability` map as artifact-presence-only
-and adds authoritative `availability_evidence` plus row/pair reasons.
+`EVIDENCE_AVAILABILITY.json` uses `comparison-evidence-availability-v2` for new runs.
+Each category records identity coverage, row state and per-field availability,
+definition, unit, population, mode, threshold/count semantics, reason and provenance
+independently of file existence. Zero and false remain observed values. Placeholder,
+partial, failed, skipped, inaccessible, malformed, masked, bounded or unknown-legacy
+evidence cannot silently prove absence or a comparable metric.
+
+Comparison schema 7 carries availability evidence, `comparison-source-identity-v1`,
+pair contexts and `sql-definition-exact-v1`. Durable sanitized source identity is
+separate from principal/visibility and coverage capabilities. Matching source identity
+plus increasing timestamps may support history; different sources support structural
+comparison only. Directly observed compatible fields remain useful, but a one-side
+observation does not prove absence without positive compatible coverage. No cross-source
+chronology, migration causality or business equivalence is inferred. Definition digest
+equality proves equality only of the exact captured UTF-8 representation under the same
+scheme, not SQL semantics.
+
+Legacy v3.1.2/missing/unknown contracts remain read-only inputs and are interpreted
+conservatively. Historical runs, manifests, checksums, hashes and comparison derivatives
+are never upgraded, backfilled or rewritten in place. Generate new v3.1.3 evidence when
+current contracts are required.
 ## Run lifecycle v1
 
 Every newly finalized discovery and direct inventory run records the additive `run-lifecycle-v1` contract in `00_Run_Metadata/RUN_LIFECYCLE.json`, `run_summary.json`, and `manifest.json`.

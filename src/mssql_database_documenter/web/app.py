@@ -9,6 +9,7 @@ import webbrowser
 
 from flask import Flask, render_template
 
+from .. import __version__
 from ..config import Settings
 from .file_browser import FileBrowser, PathSecurityError
 from .job_manager import JobManager
@@ -36,6 +37,7 @@ def create_app(*, settings: Settings | None = None, env_file: Path = Path(".env"
     app.before_request(protect_request)
     app.after_request(add_security_headers)
     app.jinja_env.globals["csrf_token"] = csrf_token
+    app.jinja_env.globals["tool_version"] = __version__
 
     @app.errorhandler(PathSecurityError)
     def path_error(exc): return render_template("error.html", title="Blocked path", message=str(exc)), 403

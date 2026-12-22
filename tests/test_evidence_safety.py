@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -28,26 +29,42 @@ def write_profile_run(root: Path, value: str) -> Path:
         "failed_stage_ids": [], "completed_stage_count": 20,
         "accounted_stage_count": 20, "expected_stage_count": 20,
     }
-    (metadata / "manifest.json").write_text(
-        json.dumps({"database": "School", "run_id": "1", "lifecycle": lifecycle}),
+    manifest_path = metadata / "manifest.json"
+    manifest_path.write_text(
+        json.dumps({"database": "School", "run_id": "1", "lifecycle": lifecycle, "files": []}),
         encoding="utf-8",
     )
     identity = {"schema_name": "dbo", "object_name": "Person", "column_name": "EmailAddress"}
     write_csv(
         run / "13_Data_Profiling" / "SENSITIVITY_CLASSIFICATION.csv",
-        ("schema_name", "object_name", "column_name", "sensitivity_category", "masking_action"),
-        [{**identity, "sensitivity_category": "PII", "masking_action": "PSEUDONYMIZE"}],
+        ("schema_name", "object_name", "column_name", "data_type", "sensitivity_category", "masking_action", "evidence"),
+        [{**identity, "data_type": "nvarchar", "sensitivity_category": "PII", "masking_action": "PSEUDONYMIZE", "evidence": "BUILTIN_COLUMN_NAME"}],
+    )
+    write_csv(
+        run / "05_Columns" / "COLUMN_CATALOGUE.csv",
+        ("schema_name", "object_name", "column_name", "data_type", "system_data_type", "precision", "scale"),
+        [{**identity, "data_type": "nvarchar", "system_data_type": "nvarchar", "precision": 0, "scale": 0}],
     )
     write_csv(
         run / "13_Data_Profiling" / "COLUMN_PROFILE.csv",
-        ("schema_name", "object_name", "column_name", "sensitivity_category", "minimum_value", "maximum_value"),
-        [{**identity, "sensitivity_category": "PII", "minimum_value": value, "maximum_value": value}],
+        ("schema_name", "object_name", "column_name", "data_type", "sensitivity_category", "minimum_value", "maximum_value", "profile_status", "extrema_status", "extrema_semantics_version", "extrema_base_type", "extrema_serialization"),
+        [{**identity, "data_type": "nvarchar", "sensitivity_category": "PII", "minimum_value": value, "maximum_value": value, "profile_status": "PROFILED", "extrema_status": "AVAILABLE", "extrema_semantics_version": "native-sql-v1", "extrema_base_type": "nvarchar", "extrema_serialization": "BOUNDED_NVARCHAR_4000"}],
     )
     write_csv(
         run / "13_Data_Profiling" / "LOW_CARDINALITY_VALUES.csv",
         ("schema_name", "object_name", "column_name", "sensitivity_category", "value"),
         [{**identity, "sensitivity_category": "PII", "value": value}],
     )
+    checksum_path = metadata / "checksums.sha256"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"] = sorted({
+        path.relative_to(run).as_posix() for path in run.rglob("*") if path.is_file()
+    } | {manifest_path.relative_to(run).as_posix(), checksum_path.relative_to(run).as_posix()})
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    checksum_path.write_text("\n".join(
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(run).as_posix()}"
+        for path in sorted(path for path in run.rglob("*") if path.is_file() and path != checksum_path)
+    ) + "\n", encoding="utf-8")
     return run
 
 

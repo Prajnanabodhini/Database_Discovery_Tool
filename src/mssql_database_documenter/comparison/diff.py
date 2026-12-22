@@ -6,7 +6,8 @@ import difflib
 import json
 from typing import Any, Iterable
 
-from .normalizers import number, stable_key, stable_text
+from ..lineage.static_sql import definition_fingerprint_evidence
+from .normalizers import exact_identity_key, number, stable_key, stable_text
 from .availability import EvidenceAvailability, coerce_availability
 
 
@@ -38,18 +39,147 @@ def row_matches_status(row: dict[str, Any], requested: str) -> bool:
     return wanted in tokens
 
 
-def _pair_status(left: dict[str, Any] | None, right: dict[str, Any] | None, fields: tuple[str, ...], left_available: EvidenceAvailability, right_available: EvidenceAvailability) -> str:
-    if left_available.visibility_scope != right_available.visibility_scope:
-        return "NOT_COMPARABLE"
+def _pair_status(
+    left: dict[str, Any] | None, right: dict[str, Any] | None,
+    fields: tuple[str, ...], left_available: EvidenceAvailability,
+    right_available: EvidenceAvailability, context: dict[str, Any],
+) -> str:
     if left is None and right is None:
         return "NOT_AVAILABLE"
     if left is None:
-        return "ADDED" if left_available.absence_supported and right_available.observed_supported else "NOT_COMPARABLE"
+        if not right_available.observed_supported:
+            return "NOT_COMPARABLE"
+        if context.get("intent") == "SAME_SOURCE_HISTORY" and context.get("coverage_compatible") and left_available.absence_supported:
+            return "ADDED"
+        if context.get("intent") in {"CROSS_SOURCE_STRUCTURAL", "SAME_SOURCE_STRUCTURAL_UNORDERED"} and left_available.absence_supported:
+            return "ONLY_IN_B"
+        return "PRESENT_ONLY_ON_B_OBSERVED"
     if right is None:
-        return "REMOVED" if right_available.absence_supported and left_available.observed_supported else "NOT_COMPARABLE"
+        if not left_available.observed_supported:
+            return "NOT_COMPARABLE"
+        if context.get("intent") == "SAME_SOURCE_HISTORY" and context.get("coverage_compatible") and right_available.absence_supported:
+            return "REMOVED"
+        if context.get("intent") in {"CROSS_SOURCE_STRUCTURAL", "SAME_SOURCE_STRUCTURAL_UNORDERED"} and right_available.absence_supported:
+            return "ONLY_IN_A"
+        return "PRESENT_ONLY_ON_A_OBSERVED"
     if not left_available.observed_supported or not right_available.observed_supported:
         return "NOT_COMPARABLE"
     return "UNCHANGED" if all(stable_text(left.get(field)) == stable_text(right.get(field)) for field in fields) else "CHANGED"
+
+
+def _row_evidence_index(
+    availability: EvidenceAvailability, key_fields: tuple[str, ...],
+) -> dict[tuple[str, ...], dict[str, Any]]:
+    result: dict[tuple[str, ...], dict[str, Any]] = {}
+    for item in availability.row_evidence:
+        identity = item.get("identity")
+        if not isinstance(identity, dict):
+            continue
+        key = tuple(exact_identity_key(identity.get(field)) for field in key_fields)
+        if all(key) and key not in result:
+            result[key] = item
+    return result
+
+
+def _field_pair_evidence(
+    left: EvidenceAvailability, right: EvidenceAvailability,
+    left_row: dict[str, Any] | None, right_row: dict[str, Any] | None,
+    field_name: str, left_value: Any, right_value: Any,
+) -> dict[str, Any]:
+    left_fields = left_row.get("fields") if isinstance(left_row, dict) else None
+    right_fields = right_row.get("fields") if isinstance(right_row, dict) else None
+    left_evidence = left_fields.get(field_name) if isinstance(left_fields, dict) else None
+    right_evidence = right_fields.get(field_name) if isinstance(right_fields, dict) else None
+    left_state = str(left_evidence.get("state") or "UNAVAILABLE") if isinstance(left_evidence, dict) else "UNAVAILABLE"
+    right_state = str(right_evidence.get("state") or "UNAVAILABLE") if isinstance(right_evidence, dict) else "UNAVAILABLE"
+    if left_state != "AVAILABLE" or right_state != "AVAILABLE":
+        return {"status": "NOT_COMPARABLE", "comparable": False, "reason": "The field is unavailable, skipped, masked, unsupported, failed, or not applicable in at least one run.", "left_state": left_state, "right_state": right_state}
+    compatibility_keys = {
+        "definition", "unit", "population", "mode", "profile_row_threshold",
+    }
+    if field_name in {"minimum_value", "maximum_value"}:
+        compatibility_keys.update({
+            "extrema_status", "extrema_semantics", "extrema_semantics_version",
+            "extrema_base_type", "extrema_serialization",
+        })
+    else:
+        compatibility_keys.add("count_semantics")
+    incompatible = sorted(
+        key for key in compatibility_keys
+        if left_evidence.get(key, "UNKNOWN") != right_evidence.get(key, "UNKNOWN")
+        or left_evidence.get(key, "UNKNOWN") == "UNKNOWN"
+    )
+    if incompatible:
+        return {
+            "status": "NOT_COMPARABLE", "comparable": False,
+            "reason": f"Field evidence contracts differ or are unknown: {', '.join(incompatible)}.",
+            "left_state": left_state, "right_state": right_state,
+        }
+    status = "UNCHANGED" if stable_text(left_value) == stable_text(right_value) else "CHANGED"
+    return {
+        "status": status, "comparable": True,
+        "reason": "Compatible field evidence is available in both runs.",
+        "left_state": left_state, "right_state": right_state,
+    }
+
+
+def _combine_field_statuses(fields: dict[str, dict[str, Any]]) -> str:
+    statuses = [str(item.get("status") or "NOT_COMPARABLE") for item in fields.values()]
+    comparable = [status for status in statuses if status in {"CHANGED", "UNCHANGED"}]
+    if not comparable:
+        return "NOT_COMPARABLE"
+    partial = len(comparable) != len(statuses)
+    if "CHANGED" in comparable:
+        return "CHANGED_PARTIAL" if partial else "CHANGED"
+    return "UNCHANGED_PARTIAL" if partial else "UNCHANGED"
+
+
+def _definition_pair_evidence(
+    left: dict[str, Any], right: dict[str, Any], fingerprint_field: str,
+    rendered_field: str,
+) -> dict[str, Any]:
+    left_evidence = definition_fingerprint_evidence(left)
+    right_evidence = definition_fingerprint_evidence(right)
+    base = {
+        "left_state": left_evidence["state"],
+        "right_state": right_evidence["state"],
+        "left_contract": left_evidence,
+        "right_contract": right_evidence,
+    }
+    if not left_evidence["comparable"] or not right_evidence["comparable"]:
+        return {
+            **base, "status": "NOT_COMPARABLE", "comparable": False,
+            "difference_visibility": "NOT_COMPARABLE",
+            "reason": f"Reliable equal-version definition fingerprints are unavailable: left={left_evidence['state']}, right={right_evidence['state']}.",
+        }
+    if left_evidence["scheme"] != right_evidence["scheme"]:
+        return {
+            **base, "status": "NOT_COMPARABLE", "comparable": False,
+            "difference_visibility": "NOT_COMPARABLE",
+            "reason": "Definition fingerprint schemes differ and cannot be compared.",
+        }
+    left_digest = stable_text(left.get(fingerprint_field))
+    right_digest = stable_text(right.get(fingerprint_field))
+    left_rendered = stable_text(left.get(rendered_field))
+    right_rendered = stable_text(right.get(rendered_field))
+    if left_digest == right_digest and left_rendered != right_rendered:
+        return {
+            **base, "status": "NOT_COMPARABLE", "comparable": False,
+            "difference_visibility": "CONTRADICTORY_SANITIZED_RENDERING",
+            "reason": "Equal exact fingerprints conflict with different sanitized renderings; UNCHANGED is withheld.",
+        }
+    if left_digest != right_digest:
+        visible = "SANITIZED_DIFF_AVAILABLE" if left_rendered != right_rendered else "WITHHELD_OR_REDACTED"
+        return {
+            **base, "status": "CHANGED", "comparable": True,
+            "difference_visibility": visible,
+            "reason": "Exact captured definition fingerprints differ; this is a textual change, not proof of semantic or behavioral change.",
+        }
+    return {
+        **base, "status": "UNCHANGED", "comparable": True,
+        "difference_visibility": "NO_TEXTUAL_DIFFERENCE",
+        "reason": "Equal versioned fingerprints prove equality only of the exact captured definition representation.",
+    }
 
 
 def _timeline_events(records: list[dict[str, Any] | None], ab: str, bc: str, ac: str) -> list[str]:
@@ -81,41 +211,171 @@ def compare_rows(
     numeric_fields: tuple[str, ...] = (),
     definition_field: str | None = None,
     availability: dict[str, Any] | None = None,
+    diagnostic_fields: tuple[str, ...] = (),
+    require_field_evidence: bool = False,
+    compatibility_companions: dict[str, tuple[str, ...]] | None = None,
+    pair_contexts: dict[str, dict[str, Any]] | None = None,
+    unavailable_blank_fields: tuple[str, ...] = (),
+    definition_fingerprint_contract: bool = False,
 ) -> list[dict[str, Any]]:
     labels = list(run_rows)
     if len(labels) not in {2, 3}:
         raise ValueError("Comparison requires exactly two or three runs")
     indexed = {
-        label: {tuple(stable_key(row.get(field)) for field in key_fields): dict(row) for row in rows}
+        label: {tuple(exact_identity_key(row.get(field)) for field in key_fields): dict(row) for row in rows}
         for label, rows in run_rows.items()
     }
     available = {
         label: coerce_availability((availability or {}).get(label, True))
         for label in labels
     }
+    evidence_indexes = {
+        label: _row_evidence_index(available[label], key_fields) for label in labels
+    }
     keys = sorted({key for rows in indexed.values() for key in rows})
+    canonical_variants: dict[tuple[str, ...], set[tuple[str, ...]]] = {}
+    for key in keys:
+        canonical = tuple(stable_key(value) for value in key)
+        canonical_variants.setdefault(canonical, set()).add(key)
+    ambiguous_keys = {
+        key for variants in canonical_variants.values() if len(variants) > 1 for key in variants
+    }
+
+    def context_for(pair_name: str, left_label: str, right_label: str) -> dict[str, Any]:
+        supplied = (pair_contexts or {}).get(pair_name)
+        if isinstance(supplied, dict):
+            return supplied
+        return {
+            "schema_version": "legacy-compare-rows-call",
+            "left": left_label, "right": right_label,
+            "intent": "SAME_SOURCE_HISTORY", "same_source": True,
+            "distinct_sources": False, "temporal": True,
+            "coverage_compatible": available[left_label].visibility_scope == available[right_label].visibility_scope,
+            "identity_mapping": "EXACT_LOGICAL_IDENTIFIERS",
+            "reason": "Legacy direct caller supplied no source contract; compatibility behavior retained for this API call.",
+        }
     results: list[dict[str, Any]] = []
     for key in keys:
         records = {label: indexed[label].get(key) for label in labels}
-        pairs = {"A_TO_B": _pair_status(records[labels[0]], records[labels[1]], compare_fields, available.get(labels[0], False), available.get(labels[1], False))}
+        pair_indexes = ((0, 1, "A_TO_B"), (1, 2, "B_TO_C"), (0, 2, "A_TO_C"))
+        field_comparisons: dict[str, dict[str, dict[str, Any]]] = {}
+
+        def pair_status(left_index: int, right_index: int, pair_name: str) -> str:
+            left_label, right_label = labels[left_index], labels[right_index]
+            left_record, right_record = records[left_label], records[right_label]
+            pair_context = context_for(pair_name, left_label, right_label)
+            if key in ambiguous_keys:
+                return "IDENTITY_MAPPING_AMBIGUOUS"
+            if left_record is None or right_record is None:
+                return _pair_status(
+                    left_record, right_record, compare_fields,
+                    available[left_label], available[right_label],
+                    pair_context,
+                )
+            if definition_fingerprint_contract:
+                if len(compare_fields) != 1 or not definition_field:
+                    raise ValueError("Definition fingerprint comparison requires one fingerprint field and a sanitized rendering field")
+                field = compare_fields[0]
+                per_field = {
+                    field: _definition_pair_evidence(
+                        left_record, right_record, field, definition_field,
+                    )
+                }
+            elif require_field_evidence:
+                per_field = {
+                    field: _field_pair_evidence(
+                        available[left_label], available[right_label],
+                        evidence_indexes[left_label].get(key), evidence_indexes[right_label].get(key),
+                        field, left_record.get(field), right_record.get(field),
+                    )
+                    for field in compare_fields
+                }
+            elif compatibility_companions:
+                per_field = {}
+                for field in compare_fields:
+                    companions = compatibility_companions.get(field, ())
+                    mismatched = [
+                        name for name in companions
+                        if stable_text(left_record.get(name)) != stable_text(right_record.get(name))
+                        or not stable_text(left_record.get(name))
+                    ]
+                    if mismatched:
+                        per_field[field] = {
+                            "status": "NOT_COMPARABLE", "comparable": False,
+                            "reason": f"Metric semantics differ or are unknown: {', '.join(mismatched)}.",
+                            "left_state": "AVAILABLE", "right_state": "AVAILABLE",
+                        }
+                    else:
+                        per_field[field] = {
+                            "status": "UNCHANGED" if stable_text(left_record.get(field)) == stable_text(right_record.get(field)) else "CHANGED",
+                            "comparable": True, "reason": "Metric semantics are compatible.",
+                            "left_state": "AVAILABLE", "right_state": "AVAILABLE",
+                        }
+            elif unavailable_blank_fields:
+                per_field = {}
+                for field in compare_fields:
+                    left_value = stable_text(left_record.get(field))
+                    right_value = stable_text(right_record.get(field))
+                    if field in unavailable_blank_fields and (not left_value or not right_value):
+                        per_field[field] = {
+                            "status": "NOT_COMPARABLE", "comparable": False,
+                            "reason": "At least one observed record omits this field.",
+                            "left_state": "AVAILABLE" if left_value else "UNAVAILABLE",
+                            "right_state": "AVAILABLE" if right_value else "UNAVAILABLE",
+                        }
+                    else:
+                        per_field[field] = {
+                            "status": "UNCHANGED" if left_value == right_value else "CHANGED",
+                            "comparable": True, "reason": "Both observed field representations are available.",
+                            "left_state": "AVAILABLE", "right_state": "AVAILABLE",
+                        }
+            else:
+                return _pair_status(
+                    left_record, right_record, compare_fields,
+                    available[left_label], available[right_label],
+                    pair_context,
+                )
+            field_comparisons[pair_name] = per_field
+            return _combine_field_statuses(per_field)
+
+        pairs = {"A_TO_B": pair_status(0, 1, "A_TO_B")}
+        pair_context_output = {
+            name: context_for(name, labels[left], labels[right])
+            for left, right, name in pair_indexes if right < len(labels)
+        }
         if len(labels) == 3:
-            pairs["B_TO_C"] = _pair_status(records[labels[1]], records[labels[2]], compare_fields, available.get(labels[1], False), available.get(labels[2], False))
-            pairs["A_TO_C"] = _pair_status(records[labels[0]], records[labels[2]], compare_fields, available.get(labels[0], False), available.get(labels[2], False))
+            pairs["B_TO_C"] = pair_status(1, 2, "B_TO_C")
+            pairs["A_TO_C"] = pair_status(0, 2, "A_TO_C")
             record_list = [records[label] for label in labels]
-            events = _timeline_events(record_list, pairs["A_TO_B"], pairs["B_TO_C"], pairs["A_TO_C"])
-            overall = _timeline_pattern(events, pairs["A_TO_B"], pairs["B_TO_C"], pairs["A_TO_C"])
+            temporal_series = all(bool(item.get("temporal")) for item in pair_context_output.values())
+            events = _timeline_events(record_list, pairs["A_TO_B"], pairs["B_TO_C"], pairs["A_TO_C"]) if temporal_series else []
+            overall = (
+                _timeline_pattern(events, pairs["A_TO_B"], pairs["B_TO_C"], pairs["A_TO_C"])
+                if temporal_series else "PAIR_SPECIFIC"
+            )
         else:
             overall = pairs["A_TO_B"]
         row: dict[str, Any] = {
             "identity": dict(zip(key_fields, key, strict=True)), "status": overall,
             "intervals": pairs, "runs": {},
+            "field_comparisons": field_comparisons,
+            "pair_context": pair_context_output,
             "availability": {label: available[label].as_dict() for label in labels},
             "pair_availability": {
                 pair: {
                     "status": status,
-                    "comparable": status not in {"NOT_AVAILABLE", "NOT_COMPARABLE"},
-                    "reason": "Both records are observable." if status in {"CHANGED", "UNCHANGED"} else
-                              "The absent side has complete category evidence." if status in {"ADDED", "REMOVED"} else
+                    "comparable": status in {"CHANGED", "UNCHANGED", "ADDED", "REMOVED", "ONLY_IN_A", "ONLY_IN_B"},
+                    "absence_status": (
+                        "PROVEN" if status in {"ADDED", "REMOVED", "ONLY_IN_A", "ONLY_IN_B"}
+                        else "UNKNOWN" if status.startswith("PRESENT_ONLY_ON_")
+                        else "NOT_APPLICABLE"
+                    ),
+                    "reason": "Both records contain positively observed comparable fields." if status in {"CHANGED", "UNCHANGED"} else
+                              "The absent side has complete compatible same-source coverage." if status in {"ADDED", "REMOVED"} else
+                              "The absent side has complete source-local coverage and exact logical mapping." if status in {"ONLY_IN_A", "ONLY_IN_B"} else
+                              "One side is observed, but absence is not proved by compatible complete coverage." if status.startswith("PRESENT_ONLY_ON_") else
+                              "Case/collation identity variants are unresolved and were not merged." if status == "IDENTITY_MAPPING_AMBIGUOUS" else
+                              "Some fields are comparable while other fields are unavailable." if status in {"CHANGED_PARTIAL", "UNCHANGED_PARTIAL"} else
                               "Category evidence does not support a reliable absence or aligned comparison.",
                 }
                 for pair, status in pairs.items()
@@ -124,9 +384,38 @@ def compare_rows(
         if len(labels) == 3:
             row["timeline_events"] = events
             if overall == "CHANGED_BOTH": row["legacy_status_alias"] = "CHANGED_BOTH_INTERVALS"
+        if key in ambiguous_keys:
+            canonical = tuple(stable_key(value) for value in key)
+            row["identity_mapping"] = {
+                "state": "AMBIGUOUS_CASE_OR_COLLATION",
+                "variants": [list(item) for item in sorted(canonical_variants[canonical])],
+                "reason": "Case-fold-equivalent identifiers were preserved as distinct and not guessed equivalent.",
+            }
         for label in labels:
             record = records[label]
             row["runs"][label] = {field: stable_text(record.get(field)) for field in compare_fields} if record else None
+        if diagnostic_fields:
+            row["diagnostics"] = {
+                label: ({field: stable_text(records[label].get(field)) for field in diagnostic_fields} if records[label] else None)
+                for label in labels
+            }
+            diagnostic_changes: dict[str, dict[str, dict[str, Any]]] = {}
+            for left_index, right_index, name in pair_indexes:
+                if right_index >= len(labels) or records[labels[left_index]] is None or records[labels[right_index]] is None:
+                    continue
+                changed = {
+                    field: {
+                        "left": stable_text(records[labels[left_index]].get(field)),
+                        "right": stable_text(records[labels[right_index]].get(field)),
+                    }
+                    for field in diagnostic_fields
+                    if stable_text(records[labels[left_index]].get(field))
+                    != stable_text(records[labels[right_index]].get(field))
+                }
+                if changed:
+                    diagnostic_changes[name] = changed
+            if diagnostic_changes:
+                row["diagnostic_changes"] = diagnostic_changes
         deltas: dict[str, Any] = {}
         for field in numeric_fields:
             values = [number((records[label] or {}).get(field)) for label in labels]
@@ -134,7 +423,11 @@ def compare_rows(
             for left_index, right_index, name in ((0, 1, "B_MINUS_A"), (1, 2, "C_MINUS_B"), (0, 2, "C_MINUS_A")):
                 if right_index >= len(values): continue
                 left, right = values[left_index], values[right_index]
-                comparable = pairs.get(name.replace("B_MINUS_A", "A_TO_B").replace("C_MINUS_B", "B_TO_C").replace("C_MINUS_A", "A_TO_C")) in {"CHANGED", "UNCHANGED"}
+                pair_name = name.replace("B_MINUS_A", "A_TO_B").replace("C_MINUS_B", "B_TO_C").replace("C_MINUS_A", "A_TO_C")
+                if require_field_evidence or compatibility_companions or unavailable_blank_fields:
+                    comparable = bool(field_comparisons.get(pair_name, {}).get(field, {}).get("comparable"))
+                else:
+                    comparable = pairs.get(pair_name) in {"CHANGED", "UNCHANGED"}
                 field_delta[name] = None if not comparable or left is None or right is None else right - left
                 field_delta[name + "_PERCENT"] = None if not comparable or left in (None, 0) or right is None else ((right - left) * 100.0 / left)
             deltas[field] = field_delta
@@ -145,12 +438,27 @@ def compare_rows(
                 for label in labels
             }
             diffs = {}
+            notes = {}
             for left_index, right_index, name in ((0, 1, "A_TO_B"), (1, 2, "B_TO_C"), (0, 2, "A_TO_C")):
                 if right_index >= len(labels): continue
                 left = stable_text((records[labels[left_index]] or {}).get(definition_field)).splitlines()
                 right = stable_text((records[labels[right_index]] or {}).get(definition_field)).splitlines()
-                if pairs.get(name) in {"CHANGED", "UNCHANGED"} and left != right:
+                if pairs.get(name) == "CHANGED" and left != right:
                     diffs[name] = "\n".join(difflib.unified_diff(left, right, fromfile=labels[left_index], tofile=labels[right_index], lineterm=""))
+                if definition_fingerprint_contract:
+                    evidence = field_comparisons.get(name, {}).get(compare_fields[0], {})
+                    if evidence:
+                        notes[name] = {
+                            "status": evidence.get("status"),
+                            "difference_visibility": evidence.get("difference_visibility"),
+                            "reason": evidence.get("reason"),
+                        }
             if diffs: row["definition_diffs"] = diffs
+            if notes: row["definition_difference_notes"] = notes
+            if definition_fingerprint_contract:
+                row["definition_evidence"] = {
+                    label: definition_fingerprint_evidence(records[label]) if records[label] else None
+                    for label in labels
+                }
         results.append(row)
     return results

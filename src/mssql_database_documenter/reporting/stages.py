@@ -14,6 +14,7 @@ from typing import Any, Iterable
 from .. import __version__
 from ..contracts import EXTRA_OUTPUTS, REQUIRED_OUTPUTS
 from ..comparison.availability import build_availability_document
+from ..comparison.source_identity import build_source_identity
 from ..evidence_safety import audit_run_evidence
 from ..inventory import safe_path_component
 from ..lineage.agent import SQL_AGENT_PIPELINE_HEADERS, SQL_AGENT_REFERENCE_HEADERS
@@ -40,6 +41,13 @@ class ReportingStagesMixin:
         failed_stage_count = len(lifecycle["failed_stage_ids"])
         warning_count = max(0, len(self.errors) - failed_stage_count)
         server_rows = next((item.get("rows", []) for item in self.data.get("connection_capabilities", []) if item.get("query") == "server_capabilities"), [])
+        identity_rows = next((item.get("rows", []) for item in self.data.get("connection_capabilities", []) if item.get("query") == "connection_identity"), [])
+        database_rows = next((item.get("rows", []) for item in self.data.get("connection_capabilities", []) if item.get("query") == "database_capabilities"), [])
+        source_identity = build_source_identity(
+            identity_rows[0] if identity_rows else {},
+            database_rows[0] if database_rows else {},
+            database_name=self.database,
+        )
         run_summary = {
             "run_id": self.run_id, "database": self.database, "server_alias": self.settings.sanitized()["server"],
             "timestamp_utc": datetime.now(timezone.utc).isoformat(), "mode": self.settings.discovery_mode,
@@ -49,6 +57,7 @@ class ReportingStagesMixin:
             "mask_sensitive_data": self.settings.profile_mask_sensitive_data,
             "profile_settings": {"sample_rows": self.mode_policy.sample_row_limit, "include_sample_data": self.mode_policy.samples, "sample_tables": self.mode_policy.sample_tables, "sample_views": self.mode_policy.sample_views, "sample_large_tables": self.mode_policy.sample_large_tables, "mask_sensitive_data": self.settings.profile_mask_sensitive_data, "exact_row_counts": self.mode_policy.exact_counts, "exact_row_count_threshold": self.mode_policy.exact_count_ceiling, "large_table_threshold": self.mode_policy.profile_row_threshold},
             "resolved_mode_policy": self.mode_policy.as_dict(),
+            "source_identity": source_identity,
             "lifecycle": lifecycle,
             "run_kind": lifecycle["run_kind"],
             "intended_operation": lifecycle["intended_operation"],
@@ -66,17 +75,21 @@ class ReportingStagesMixin:
         }
         _json(self.artifact("run_summary.json"), run_summary)
         _json(self.root / "00_Run_Metadata" / "RUN_LIFECYCLE.json", lifecycle)
-        identity_rows = next((item.get("rows", []) for item in self.data.get("connection_capabilities", []) if item.get("query") == "connection_identity"), [])
-        identity = identity_rows[0] if identity_rows else {}
-        visibility_sid = str(identity.get("visibility_scope_sha256") or "")
-        visibility_material = f"{identity.get('database_name') or self.database}|{visibility_sid}"
-        visibility_scope = hashlib.sha256(visibility_material.encode("utf-8")).hexdigest() if visibility_sid else "UNKNOWN"
+        coverage_evidence = source_identity.get("coverage_evidence") or {}
+        visibility_scope = str(coverage_evidence.get("fingerprint_sha256") or "UNKNOWN")
         _json(
             self.artifact("EVIDENCE_AVAILABILITY.json"),
             build_availability_document(
                 self.root, self.status, run_status=summary_status, errors=self.errors,
                 visibility_scope=visibility_scope,
+                source_identity=source_identity,
                 disabled_categories=(() if self.settings.discover_sql_agent_jobs else ("sql_agent_jobs",)),
+                mode_context={
+                    "mode": self.settings.discovery_mode,
+                    "profile_row_threshold": self.mode_policy.profile_row_threshold,
+                    "low_cardinality_limit": self.mode_policy.low_cardinality_limit,
+                    "exact_counts": self.mode_policy.exact_counts,
+                },
             ),
         )
         files_before = sorted(path.relative_to(self.root).as_posix() for path in self.root.rglob("*") if path.is_file())
@@ -460,7 +473,13 @@ Git export is intentionally deferred until an explicit CLI/Web action. The expor
                     f"# {category[:-1].title()} `{schema}.{obj}`", "",
                     "Metadata is **FACT**; logic descriptions are **STATIC ANALYSIS** and do not prove runtime use.", "",
                     "## Identity and static-analysis flags", "",
-                    f"- Definition SHA-256: `{row.get('definition_sha256', '')}`", f"- Definition available: {row.get('definition_available', False)}",
+                    f"- Definition fingerprint: `{row.get('definition_sha256', '')}`",
+                    f"- Fingerprint scheme: `{row.get('definition_fingerprint_scheme', 'UNKNOWN')}`",
+                    f"- Fingerprint algorithm/encoding: `{row.get('definition_fingerprint_algorithm', 'UNKNOWN')}` / `{row.get('definition_fingerprint_encoding', 'UNKNOWN')}`",
+                    f"- Line endings: `{row.get('definition_fingerprint_line_endings', 'UNKNOWN')}`",
+                    f"- Definition status: `{row.get('definition_status', 'UNKNOWN')}`",
+                    f"- Definition reason: {row.get('definition_reason', 'No evidence reason recorded.')}",
+                    f"- Definition available: {row.get('definition_available', False)}",
                     f"- Dynamic SQL present: {row.get('dynamic_sql_present', False)}", f"- Temporary tables present: {row.get('temp_table_present', False)}",
                     f"- Transaction logic present: {row.get('transaction_logic_present', False)}", f"- Error handling present: {row.get('error_handling_present', False)}",
                     f"- Likely write logic: {row.get('likely_write_logic', False)}", "",

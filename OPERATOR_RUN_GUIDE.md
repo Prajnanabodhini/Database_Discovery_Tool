@@ -25,26 +25,20 @@ The browser opens `http://127.0.0.1:8765/` by default. The application rejects a
 non-loopback `WEB_HOST`; do not expose it to a network interface without a separate
 security review.
 
-## Current v3.1.2 freeze status
+## Current v3.1.3 remediation candidate status
 
-The v3.1.1 validation, Windows CI, and live-database results from 2026-09-07 are
-historical evidence for that candidate. They do not certify the later v3.1.2
-remediation candidate, package version `0.3.2`.
+The current authorized source target is v3.1.3, package version `0.3.3`. A version
+label is not a release decision. Prompts 11-17 still own the complete offline suite,
+exact-SHA Windows CI, separately authorized DB1/DB2 checks, approved private offline
+smoke and final freeze decision. Do not infer authorization to connect, merge, tag,
+release, deploy, publish evidence or schedule a production window.
 
-The independent final fine-comb closed all 113 mandatory v3.1.2 acceptance
-criteria. **MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE.** The exact offline,
-Windows CI, separately authorized DB1/DB2, export/regeneration/comparison and
-accepted limitation evidence is recorded in `V3_1_2_REMEDIATION_REPORT.md`.
-The recommendation becomes effective only when the bounded final documentation
-checkpoint passes Windows CI on its exact SHA.
-
-This verdict recommends freezing the reviewed source only. It does not authorize a
-merge, tag, release, deployment, database change, data publication or production
-maintenance window. Those remain separate owner-controlled operations.
-
-Historical runtime evidence remains private local evidence. Do not edit, share, or
-export it merely because a newer source candidate exists. Full-readonly live testing
-is not authorized by the remediation pack.
+The earlier 113 v3.1.2 PASS claims and **MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE**
+verdict remain historical facts in `V3_1_2_REMEDIATION_REPORT.md`; they do
+not certify v3.1.3 and are not evidence that historical data was exposed. Historical
+packs, reports, manifests, checksums and runtime evidence remain immutable and private.
+No real run is migrated, backfilled or relabelled. Full-readonly live testing is not
+authorized by the v3.1.3 remediation pack.
 
 ## Offline developer self-test
 
@@ -68,31 +62,40 @@ invokes pytest or reads test source. No Web self-test action is exposed.
 
 Complete and review each step before advancing:
 
-1. **Dry Run** — validates every registered project query without connecting or creating output.
-2. **Test Connection** — verifies the configured server/database with guarded identity queries; it creates no run.
-3. **Metadata** — creates the first real manifested run.
-4. Review the run under **Output evidence**, including warnings, errors, manifest, and checksums.
-5. **Metadata + Logic** — adds static programmable-object, dependency, lineage, and pipeline analysis.
-6. Review uncertainty/evidence classifications and any access limitations.
-7. **Safe Profile** — adds threshold-controlled profiling and masked samples.
-8. Review resource impact, skipped-large/unknown-size statuses, masking, and quality findings.
-9. Open `99_Git_Handoff/MASKING_SAFETY_AUDIT.json` and confirm it reports `PASS`.
-10. **Create Git export** — explicitly build a publication derivative from the reviewed
-    run. The exporter projects contracted structural fields, applies profile/sample
-    policy, regenerates publication summaries, records omissions, and independently
-    verifies paths, schemas, rendered content, checksums, containment, and source hashes.
-11. Review `GIT_EXPORT_POLICY.json` and `PUBLICATION_README.md`. Local reports,
-    comparisons, and report regenerations are not automatically Git safe. Human approval
-    is required before public sharing because structural names, aggregates, and pseudonyms
-    retain residual disclosure risk.
-12. If `masked_only` was selected, confirm every retained sample cell is either blank,
-    `[REDACTED]`, `[BINARY_REDACTED]`, or an export-scoped `[PUBMASK:…]` token and that
-    the independent verifier passed. These tokens do not provide anonymity or stable
-    identity linkage across exports.
+1. Complete the offline candidate gates and exact-SHA Windows CI without database credentials.
+2. Authorize DB1 metadata for the named candidate, exact configured target, reader and window.
+3. Run **Dry Run**, then **Test Connection**, then **Metadata**; review identity,
+   permissions, visibility, warnings, manifest and checksums after each applicable step.
+4. Separately authorize and run DB1 **Metadata + Logic**; review static definitions,
+   dependencies, uncertainty and access limitations. Discovered SQL is never executed.
+5. Separately authorize DB1 **Safe Profile** only after the candidate and earlier DB1
+   evidence are accepted; review read-safety denials, thresholds, masking and quality evidence.
+6. Repeat the same separately authorized sequence for DB2 only after DB1 review.
+7. Compare the two approved snapshots offline. Never join the live databases or infer
+   chronology, migration causality, absence, or business equivalence without proof.
+8. If separately authorized, perform private offline regeneration and **Create Git export**
+   as an explicit admission step. Review `GIT_EXPORT_POLICY.json`, `PUBLICATION_README.md`, checksums,
+   omissions, typed-value decisions and the independent verifier. Pseudonyms are not anonymity.
+9. Run the required final exact-SHA CI and independent freeze gate. Release, merge, tag,
+   deployment and publication remain separate owner decisions.
 
-Use **Full Read-Only** only in an approved maintenance window after the earlier modes
-have been validated. “Read-only” prevents mutation but does not eliminate CPU, I/O,
-locking, or network impact.
+The product retains **Full Read-Only** for separately governed use, but it is excluded
+from this v3.1.3 remediation validation. “Read-only” prevents intentional mutation; it
+does not eliminate CPU, I/O, locking or network impact.
+
+Before any live authorization, verify the exact configured server/database identity,
+the intended DB1/DB2 alias mapping, the dedicated least-privilege principal, required
+metadata visibility, encryption settings, query timeout, resolved mode bounds and
+maintenance window. `ApplicationIntent=ReadOnly` is defense in depth, not a SQL Server
+permission boundary. The application allowlist, SELECT-only cursor guard, database
+permissions, rollback/close lifecycle and operator approval all remain required.
+
+For table/view data, a mode label is also insufficient. Every requested physical column
+must have a complete root and projection proof through the local dependency catalogue.
+Missing or ambiguous roots, unresolved minor IDs, incomplete catalogues, RLS,
+external/remote leaves, unsafe computed chains and traversal limits are denied before
+the data cursor runs. Review the recorded denial rather than interpreting a missing
+profile as an empty or safe object.
 
 ## What each mode actually permits
 
@@ -176,6 +179,31 @@ category evidence. The comparison publishes the underlying availability state, r
 and provenance for each run. Header-only placeholders, missing legacy artifacts,
 skipped modes, inaccessible or failed stages, and partial/cancelled runs are reported as
 `NOT_COMPARABLE` where absence cannot be established.
+
+Current evidence separates durable sanitized source identity, principal/visibility
+evidence and coverage capabilities. Known matching source identities with increasing
+timestamps may support history. Known different sources support structural comparison
+only. Directly observed compatible fields can still be `CHANGED` or `UNCHANGED`, but a
+principal fingerprint does not prove permission equality and a one-side observation is
+`PRESENT_ONLY...OBSERVED` until the other side has positive compatible coverage.
+`ONLY_IN_A/B` is source-relative presence, not proof of migration or deletion.
+
+Profile availability is field-specific under `comparison-evidence-availability-v2`;
+zero and false are values, while inaccessible, skipped, missing, bounded, masked and
+failed fields retain distinct reasons. Exact definition fingerprints use
+`sql-definition-exact-v1`: equality means the exact captured UTF-8 representation is
+equal under that scheme, not semantic or business equivalence. Formatting-only changes
+are textual changes. Legacy v3.1.2, missing, malformed or unsupported contracts remain
+readable conservatively and are never rewritten or upgraded in place.
+
+Publication contract `3` with `typed-profile-v1` is a positive admission contract,
+not a promise that local evidence is safe. A retained typed value needs coherent
+column identity, final classification, SQL/base type, native extrema semantics,
+serializer, status, precision/range and authoritative provenance. Before staging, the
+complete lifecycle-v1 source, exact manifest inventory and non-circular checksums must
+match actual files. Staged bytes are reparsed independently. Missing, stale, legacy,
+malformed, conflicting or ambiguous evidence is omitted, masked or rejected; no final
+target is created on failure, and human privacy review remains mandatory.
 
 ## Offline report regeneration
 

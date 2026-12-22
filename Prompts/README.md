@@ -6,6 +6,7 @@ source or retained historical evidence.
 
 | Prompt set | Status | Can be executed now? |
 |---|---|---|
+| `SchoolERP_MSSQL_Documenter_v3_1_3_Remediation_Prompt_Pack` | ACTIVE / SEQUENTIAL EXECUTION IN PROGRESS | Yes, only the next explicitly authorized prompt |
 | `SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack` | EXECUTED / HISTORICAL | No |
 | `MSSQL_DB_Documentation_Prompt` | HISTORICAL | No |
 | `REPAIR_AND_LAYMAN_UI_IMPLEMENTATION_PLAN.md` | EXECUTED / HISTORICAL IMPLEMENTATION PLAN | No |
@@ -18,6 +19,13 @@ Historical prompts and execution records are evidence, not current
 instructions. Keep them for provenance and auditability; do not delete them.
 They must not be used to revert the current implementation to an earlier
 prompt generation's architecture or behavior.
+
+The v3.1.3 remediation pack is the current authority and must be executed in order,
+one owner-authorized prompt at a time. Its target is product v3.1.3 / package `0.3.3`;
+the version identifies a candidate and is not a release or freeze approval. Prompts
+11-17 retain the complete offline, exact-SHA Windows CI, separately authorized live,
+private offline smoke and final audit gates. The checksum-protected pack is immutable;
+implementation status belongs in the sanitized remediation report, not in pack files.
 
 The v3.1.2 remediation pack completed its sequential gates and independent final
 fine-comb. It is retained as executed historical specification and evidence for

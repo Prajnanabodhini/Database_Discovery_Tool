@@ -1,5 +1,7 @@
 from pathlib import Path
 import importlib.metadata
+import subprocess
+import sys
 import tomllib
 import unittest
 
@@ -8,28 +10,60 @@ from mssql_database_documenter.config import ConfigurationError, Settings
 
 
 class SettingsTests(unittest.TestCase):
-    def test_package_and_project_versions_are_one_v312_identity(self) -> None:
+    def test_package_project_installed_and_cli_versions_are_one_v313_identity(self) -> None:
+        root = Path(__file__).parents[1]
         project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(__version__, "0.3.2")
+        self.assertEqual(__version__, "0.3.3")
         self.assertEqual(project["project"]["version"], __version__)
         self.assertEqual(importlib.metadata.version("mssql-database-documenter"), __version__)
+        for command in (
+            [sys.executable, "-m", "mssql_database_documenter", "--version"],
+            [sys.executable, str(root / "main.py"), "--version"],
+        ):
+            with self.subTest(command=command):
+                completed = subprocess.run(
+                    command, cwd=root, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertIn("0.3.3", completed.stdout)
 
-    def test_v312_docs_and_prompt_authority_record_completed_freeze_gate(self) -> None:
+    def test_v313_docs_are_current_and_v312_freeze_facts_remain_historical(self) -> None:
         root = Path(__file__).parents[1]
         for relative in ("README.md", "OPERATOR_RUN_GUIDE.md"):
             with self.subTest(path=relative):
                 text = (root / relative).read_text(encoding="utf-8")
-                self.assertIn("Current v3.1.2 freeze status", text)
+                self.assertIn("Current v3.1.3 remediation candidate status", text)
                 self.assertIn("MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE", text)
-                self.assertNotIn("NOT READY TO FREEZE", text)
-                self.assertIn("`0.3.2`", text)
-                self.assertNotIn("Current v3.1.1", text)
+                self.assertIn("historical", text.casefold())
+                self.assertIn("`0.3.3`", text)
+                self.assertIn("full-readonly", text.casefold())
+                self.assertIn("excluded", text.casefold())
         authority = (root / "Prompts" / "README.md").read_text(encoding="utf-8")
+        self.assertIn("SchoolERP_MSSQL_Documenter_v3_1_3_Remediation_Prompt_Pack", authority)
+        self.assertIn("ACTIVE / SEQUENTIAL EXECUTION IN PROGRESS", authority)
         self.assertIn("SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack", authority)
         self.assertIn("EXECUTED / HISTORICAL", authority)
-        self.assertNotIn("ACTIVE / SEQUENTIAL EXECUTION IN PROGRESS", authority)
         for relative in ("RUNTIME_OUTPUT_CONTRACT.md", "SAFETY_MODEL.md"):
-            self.assertIn("`0.3.2`", (root / relative).read_text(encoding="utf-8"))
+            self.assertIn("`0.3.3`", (root / relative).read_text(encoding="utf-8"))
+
+    def test_v313_operator_contract_documents_safety_and_compatibility_boundaries(self) -> None:
+        root = Path(__file__).parents[1]
+        documents = "\n".join(
+            (root / relative).read_text(encoding="utf-8")
+            for relative in (
+                "README.md", "OPERATOR_RUN_GUIDE.md", "SAFETY_MODEL.md",
+                "RUNTIME_OUTPUT_CONTRACT.md",
+                "src/mssql_database_documenter/web/templates/help.html",
+            )
+        )
+        for required in (
+            "ApplicationIntent=ReadOnly", "typed-profile-v1", "publication contract `3`",
+            "comparison-evidence-availability-v2", "comparison-source-identity-v1",
+            "sql-definition-exact-v1", "PRESENT_ONLY", "human review",
+            "not a release", "never rewritten", "Full Read-Only live execution is excluded",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required.casefold(), documents.casefold())
 
     def test_v3_env_example_is_complete_parseable_and_non_secret(self) -> None:
         example = Path(__file__).parents[1] / ".env.example"

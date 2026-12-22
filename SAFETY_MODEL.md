@@ -18,10 +18,25 @@ An unknown, empty, multi-statement, unparsable, or suspicious query is denied. C
 ## Layered controls
 
 - Use a dedicated SQL login or Windows identity with only the required reader permissions.
+- Verify the exact configured server/database identity and the intended DB1/DB2 alias
+  privately before connecting. `ApplicationIntent=ReadOnly` is defense in depth, not a
+  SQL Server permission boundary or an authorization to run.
 - Run `dry-run` and offline tests before `test-connection`.
 - Start live discovery in metadata mode.
 - Keep masking enabled before any sample-data stage.
 - Stop immediately if generated SQL is unexpected or write-capable.
+
+## Physical data-read proof
+
+Metadata visibility and data-read eligibility are separate. Before any sampler,
+profile/count or relationship query reaches the driver, the requested root object and
+physical-column projection must be present in complete local catalogues and every
+transitive computed/view/UDF dependency must resolve safely. Missing or mismatched
+roots, ambiguous/unresolved minor IDs, incomplete catalogues, RLS, external or remote
+leaves, unsafe CLR/opaque dependencies, cycles beyond the traversal budget and other
+unproved paths fail closed. The denial is recorded; it is not converted into an empty
+observation. A proved direct physical projection may remain eligible when an unrelated
+computed expression is unsafe.
 
 ## Web control plane
 
@@ -58,7 +73,7 @@ diagnostic evidence: do not browse its raw sensitive fields unnecessarily, do no
 share it, and do not Git-export it. Repair the pipeline and create a fresh run rather
 than editing canonical evidence in place.
 
-The `0.3.2` implementation performs this reconciliation before writing the final
+The `0.3.3` implementation performs this reconciliation before writing the final
 sensitivity catalogue and before the independent evidence audit. This is covered by
 an offline regression that starts with an `Unknown` raw profile value and applies a
 later sample-based PII classification. Historical failed evidence is not repaired in
@@ -67,6 +82,15 @@ place and remains ineligible for export.
 ## Known boundary
 
 The application guard controls only SQL issued by this application. It cannot repair an over-privileged database login, prevent another program from using those credentials, or guarantee that a large read query has negligible production impact.
+
+The publication verifier likewise proves only conformance to the recorded positive
+contract and actual staged bytes. It cannot prove absolute anonymity. Publication
+contract `3` and `typed-profile-v1` require coherent authoritative identity, final
+classification, SQL/base type, native semantics, serializer, status and range/precision
+evidence, plus a complete lifecycle, exact source manifest and checksum inventory.
+Missing, stale, malformed, ambiguous, conflicting and unproved legacy values are masked,
+withheld or rejected. Local canonical evidence and a Git-export derivative remain
+separate trust domains, and human review is mandatory.
 
 ## Connection resource lifecycle
 

@@ -24,6 +24,21 @@ from .extrema import (
 )
 
 
+COLUMN_PROFILE_OUTPUT_FIELDS = (
+    "server_name", "database_name", "schema_name", "object_name", "column_name",
+    "data_type", "estimated_table_rows", "sensitivity_category", "masking_action",
+    "sensitivity_confidence", "sensitivity_evidence", "total_rows", "non_null_count",
+    "null_count", "null_percent", "distinct_count", "distinct_percent", "minimum_value",
+    "maximum_value", "empty_string_count", "whitespace_string_count", "zero_count",
+    "negative_count", "minimum_length", "maximum_length", "average_numeric",
+    "standard_deviation_numeric", "true_count", "false_count", "candidate_unique",
+    "all_null", "constant_value", "profile_status", "read_safety_reason", "extrema_status",
+    "extrema_semantics", "extrema_semantics_version", "extrema_base_type",
+    "extrema_serialization", "extrema_reason", "minimum_value_source_utf16_units",
+    "maximum_value_source_utf16_units", "extrema_truncated",
+)
+
+
 class ProfilingStagesMixin:
     """Domain stages mixed into the sequential orchestrator."""
 
@@ -62,10 +77,7 @@ class ProfilingStagesMixin:
                     )
             _csv(
                 self.artifact("COLUMN_PROFILE.csv"),
-                tuple(profile_rows[0]) if profile_rows else (
-                    "server_name", "database_name", "schema_name", "object_name",
-                    "column_name", "profile_status",
-                ),
+                tuple(profile_rows[0]) if profile_rows else COLUMN_PROFILE_OUTPUT_FIELDS,
                 profile_rows,
             )
 
@@ -466,7 +478,7 @@ class ProfilingStagesMixin:
             profile_rows.append(base)
         self.data["column_profile"] = profile_rows
         self.data["low_cardinality_values"] = low_cardinality_rows
-        _csv(self.artifact("COLUMN_PROFILE.csv"), tuple(profile_rows[0]) if profile_rows else ("server_name", "database_name", "schema_name", "object_name", "column_name", "profile_status"), profile_rows)
+        _csv(self.artifact("COLUMN_PROFILE.csv"), tuple(profile_rows[0]) if profile_rows else COLUMN_PROFILE_OUTPUT_FIELDS, profile_rows)
         _csv(self.artifact("LOW_CARDINALITY_VALUES.csv"), tuple(low_cardinality_rows[0]) if low_cardinality_rows else ("server_name", "database_name", "schema_name", "object_name", "column_name", "value", "value_count", "total_rows"), low_cardinality_rows)
 
     def prompt06_size_shape(self) -> None:
