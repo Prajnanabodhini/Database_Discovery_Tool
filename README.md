@@ -244,6 +244,15 @@ the safe browser renderer removes styling.
 
 Comparison never executes discovered definitions or infers causality.
 
+Production dashboard comparisons run in a disposable offline subprocess. Private
+run paths are supplied over stdin, the worker performs no discovery or database
+connection, and its temporary transfer file is removed before the request returns.
+Complete profile row/field evidence is retained once in category-level JSON evidence;
+each comparison row carries only its compact availability projection and its own field
+decisions. CSV records the category evidence count and SHA-256 instead of repeating the
+full evidence collection in every row. JSON remains the canonical complete evidence
+export. No persistent comparison output is created unless export is explicitly requested.
+
 ## Production precautions
 
 Read [SAFETY_MODEL.md](SAFETY_MODEL.md) before connecting. Begin with dry-run and metadata mode. Full read-only profiling cannot modify the database but can consume meaningful CPU, I/O, locks, and network capacity. Use a dedicated least-privilege reader, thresholds, timeouts, masking, and a suitable maintenance window.

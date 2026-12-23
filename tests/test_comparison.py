@@ -9,6 +9,7 @@ from mssql_database_documenter.comparison import (
     _read_rows,
     compare_rows,
     compare_run_paths,
+    compare_run_paths_isolated,
     export_comparison,
     load_run,
     row_matches_status,
@@ -136,6 +137,23 @@ def write_profile_contract(root: Path, rows: list[dict[str, object]]) -> None:
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_isolated_worker_matches_direct_result_and_exports(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            first = write_run(base, "1", "SchoolA", source_token="school-a")
+            second = write_run(base, "2", "SchoolB", source_token="school-b")
+            write_csv(first, "04_Tables/TABLE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "Shared", "temporal_type_desc": "NON_TEMPORAL_TABLE", "is_memory_optimized": "0", "inferred_category": "CORE"}])
+            write_csv(second, "04_Tables/TABLE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "Shared", "temporal_type_desc": "NON_TEMPORAL_TABLE", "is_memory_optimized": "0", "inferred_category": "LOOKUP"}])
+            snapshots = [load_run(first), load_run(second)]
+            direct = compare_run_paths(snapshots)
+            isolated, exports = compare_run_paths_isolated(
+                snapshots, export_root=base / "exports", timeout_seconds=60,
+            )
+            self.assertEqual(isolated["summary"], direct["summary"])
+            self.assertEqual(isolated["categories"]["tables"]["rows"], direct["categories"]["tables"]["rows"])
+            self.assertEqual(set(exports or {}), {"json", "csv", "html"})
+            self.assertTrue(all(path.is_file() for path in (exports or {}).values()))
+
     def test_compare_rows_reports_unchanged_changed_and_added(self) -> None:
         rows = compare_rows(
             {

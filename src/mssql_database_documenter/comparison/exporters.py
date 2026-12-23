@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 from datetime import datetime, timezone
+import hashlib
 import html
 import json
 from pathlib import Path
@@ -18,6 +19,22 @@ def _escaped(value: object) -> str:
 
 def _json_text(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, default=str)
+
+
+def _compact_category_availability(value: dict[str, Any]) -> dict[str, Any]:
+    """Represent category evidence in repeated tabular rows without expansion."""
+    compact: dict[str, Any] = {}
+    for label, raw in value.items():
+        item = dict(raw) if isinstance(raw, dict) else {}
+        row_evidence = item.pop("row_evidence", [])
+        encoded = json.dumps(
+            row_evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str,
+        ).encode("utf-8")
+        item["row_evidence_count"] = len(row_evidence) if isinstance(row_evidence, (list, tuple)) else 0
+        item["row_evidence_sha256"] = hashlib.sha256(encoded).hexdigest()
+        item["row_evidence_location"] = "comparison.json category availability_evidence"
+        compact[str(label)] = item
+    return compact
 
 
 def _pre(value: object) -> str:
@@ -180,7 +197,9 @@ def export_comparison(result: dict[str, Any], output_root: Path, *, fixed_names:
     json_path = destination / f"{stem}.json"
     csv_path = destination / f"{stem}.csv"
     html_path = destination / f"{stem}.html"
-    json_path.write_text(json.dumps(result, indent=2, default=str) + "\n", encoding="utf-8")
+    with json_path.open("w", encoding="utf-8") as handle:
+        json.dump(result, handle, indent=2, default=str)
+        handle.write("\n")
     with csv_path.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(
             handle,
@@ -207,12 +226,16 @@ def export_comparison(result: dict[str, Any], output_root: Path, *, fixed_names:
         )
         writer.writeheader()
         for category, payload in result["categories"].items():
+            category_availability = json.dumps(
+                _compact_category_availability(payload.get("availability_evidence", {})),
+                sort_keys=True,
+            )
             for row in payload["rows"]:
                 writer.writerow(
                     {
                         "category": category,
                         "status": row["status"],
-                        "category_availability": json.dumps(payload.get("availability_evidence", {}), sort_keys=True),
+                        "category_availability": category_availability,
                         "row_availability": json.dumps(row.get("availability", {}), sort_keys=True),
                         "pair_availability": json.dumps(row.get("pair_availability", {}), sort_keys=True),
                         "pair_context": json.dumps(row.get("pair_context", {}), sort_keys=True),

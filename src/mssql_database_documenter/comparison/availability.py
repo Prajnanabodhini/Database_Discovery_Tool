@@ -94,6 +94,27 @@ class EvidenceAvailability:
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+    def as_summary_dict(self) -> dict[str, Any]:
+        """Return category availability without duplicating row evidence.
+
+        ``row_evidence`` can contain one nested field contract per profiled
+        column.  It belongs to the category-level evidence contract and is
+        consumed directly while comparing rows; copying it into every result
+        row creates quadratic memory and export growth.  Per-row field
+        decisions remain available in ``field_comparisons``.
+        """
+        return {
+            "state": self.state,
+            "reason": self.reason,
+            "provenance": self.provenance,
+            "artifact_present": self.artifact_present,
+            "absence_supported": self.absence_supported,
+            "observed_supported": self.observed_supported,
+            "visibility_scope": self.visibility_scope,
+            "identity_coverage": dict(self.identity_coverage),
+            "query_context": dict(self.query_context),
+        }
+
 
 # The stage is the smallest execution unit that can prove a category was queried.
 CATEGORY_CONTRACTS: dict[str, tuple[tuple[str, ...], str]] = {

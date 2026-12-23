@@ -350,6 +350,30 @@ class WebAppTests(unittest.TestCase):
             dashboard = client.get("/")
             self.assertIn(b"<strong>2</strong><span>recent indexed runs</span>", dashboard.data)
 
+    def test_production_web_comparison_uses_isolated_worker_without_implicit_export(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            write_run(base / "output", "1")
+            write_run(base / "output", "2")
+            app = self.make_app(base)
+            app.testing = False
+            client = app.test_client()
+            token = self.csrf(client)
+            refs = [item["ref"] for item in client.get("/api/runs").get_json()["runs"]]
+            response = client.post(
+                "/api/compare",
+                json={"runs": refs, "export": False},
+                headers={"X-CSRF-Token": token, "Origin": "http://localhost"},
+            )
+            self.assertEqual(response.status_code, 200)
+            payload = response.get_json()
+            self.assertIsNone(payload["exports"])
+            self.assertEqual(
+                client.get(f"/api/compare/{payload['id']}?category=tables").get_json()["total"],
+                2,
+            )
+            self.assertFalse((base / "output" / "comparisons").exists())
+
     def test_report_regeneration_is_run_selected_offline_and_source_preserving(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

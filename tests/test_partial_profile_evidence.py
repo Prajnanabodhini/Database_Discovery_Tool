@@ -333,8 +333,25 @@ class PartialProfileEvidenceTests(unittest.TestCase):
             self.assertIn("field_comparisons", exports["json"].read_text(encoding="utf-8"))
             self.assertIn("field_comparisons", exports["csv"].read_text(encoding="utf-8-sig"))
             self.assertIn("Field evidence", exports["html"].read_text(encoding="utf-8"))
+            exported_json = json.loads(exports["json"].read_text(encoding="utf-8"))
+            self.assertEqual(
+                len(exported_json["categories"]["column_profiles"]["availability_evidence"]["A"]["row_evidence"]),
+                1,
+            )
+            with exports["csv"].open(encoding="utf-8-sig", newline="") as handle:
+                csv_row = next(row for row in csv.DictReader(handle) if row["category"] == "column_profiles")
+                csv_availability = json.loads(csv_row["category_availability"])["A"]
+            self.assertNotIn("row_evidence", csv_availability)
+            self.assertEqual(csv_availability["row_evidence_count"], 1)
+            self.assertEqual(len(csv_availability["row_evidence_sha256"]), 64)
             category = result["categories"]["column_profiles"]
             self.assertEqual(category["count"], sum(category["summary"]["primary_status_counts"].values()))
+            self.assertEqual(len(category["availability_evidence"]["A"]["row_evidence"]), 1)
+            self.assertNotIn("row_evidence", row["availability"]["A"])
+            self.assertEqual(
+                row["availability"]["A"]["identity_coverage"],
+                category["availability_evidence"]["A"]["identity_coverage"],
+            )
             self.assertEqual(before, {"A": file_hashes(first), "B": file_hashes(second)})
 
     def test_not_evaluated_and_bounded_extrema_are_not_exact_field_evidence(self) -> None:

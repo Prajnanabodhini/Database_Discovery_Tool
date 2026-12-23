@@ -360,7 +360,9 @@ def compare_rows(
             "intervals": pairs, "runs": {},
             "field_comparisons": field_comparisons,
             "pair_context": pair_context_output,
-            "availability": {label: available[label].as_dict() for label in labels},
+            # Full row_evidence is retained once in the category payload.  A
+            # compact projection here prevents O(rows * row_evidence) growth.
+            "availability": {label: available[label].as_summary_dict() for label in labels},
             "pair_availability": {
                 pair: {
                     "status": status,
