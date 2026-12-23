@@ -101,9 +101,12 @@
       const tr = document.createElement("tr");
       const values = [
         JSON.stringify(row.availability || {}),
+        JSON.stringify({context: row.pair_context || {}, decision: row.pair_availability || {}}),
         JSON.stringify(row.timeline_events || []),
         JSON.stringify(row.runs.A ?? null), JSON.stringify(row.runs.B ?? null), JSON.stringify(row.runs.C ?? null),
         row.intervals.A_TO_B || "", row.intervals.B_TO_C || "", row.intervals.A_TO_C || "",
+        JSON.stringify(row.field_comparisons || {}),
+        JSON.stringify({values: row.diagnostics || {}, changes: row.diagnostic_changes || {}}),
         JSON.stringify(row.numeric_deltas || {})
       ];
       const identityCell = document.createElement("td");
@@ -139,6 +142,13 @@
           diff.textContent = interval.replaceAll("_", " ") + "\n" + row.definition_diffs[interval];
           details.appendChild(diff);
         }
+        for (const [interval, note] of Object.entries(row.definition_difference_notes || {})) {
+          const explanation = document.createElement("p");
+          explanation.textContent = interval.replaceAll("_", " ") + ": " +
+            (note.status || "UNKNOWN") + "; " +
+            (note.difference_visibility || "UNKNOWN") + ". " + (note.reason || "");
+          details.appendChild(explanation);
+        }
         definitionCell.appendChild(details);
       }
       tr.appendChild(definitionCell);
@@ -147,7 +157,7 @@
     if (!(value.rows || []).length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 11;
+      td.colSpan = 14;
       td.className = "empty";
       td.textContent = "No comparison rows match the current filters.";
       tr.appendChild(td);
@@ -194,7 +204,8 @@
       category.appendChild(option);
     }
     document.getElementById("compare-warnings").textContent = (value.warnings || []).join(" ");
-    document.getElementById("compare-semantic-note").textContent = value.semantic_note || "";
+    document.getElementById("compare-semantic-note").textContent =
+      (value.semantic_note || "") + " Pair contexts: " + JSON.stringify(value.pair_contexts || {});
     presentSummary(document.getElementById("compare-global-summary"), value.summary || {});
     database.textContent = "";
     const allDatabases = document.createElement("option");

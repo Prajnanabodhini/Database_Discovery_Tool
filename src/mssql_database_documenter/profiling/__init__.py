@@ -22,10 +22,12 @@ from .sampler import (
     build_sample_plan,
     evaluate_view_sample_eligibility,
     sample_failure_status,
+    sample_order_columns,
     sanitize_sample_rows,
 )
 from .read_safety import (
-    DataReadSafetyDecision, evaluate_data_read_safety, evaluate_run_data_read_safety,
+    DataReadProofContext, DataReadSafetyDecision, evaluate_data_read_safety,
+    evaluate_run_data_read_safety,
 )
 
 
@@ -55,10 +57,12 @@ __all__ = (
     "EXTERNAL_VIEW_PRIMITIVES", "SENSITIVE_CATEGORIES", "SensitivityResult",
     "SensitivityRule", "VIEW_SAMPLE_ALLOWED_STATUS", "VIEW_SAMPLE_DENIED_STATUS",
     "ViewSampleEligibility", "classify_sensitivity",
-    "DataReadSafetyDecision", "evaluate_data_read_safety", "evaluate_run_data_read_safety",
+    "DataReadProofContext", "DataReadSafetyDecision", "evaluate_data_read_safety",
+    "evaluate_run_data_read_safety",
     "SamplePlan", "SanitizedSample", "build_sample_plan",
     "evaluate_view_sample_eligibility", "known_row_estimate",
     "load_sensitivity_overrides", "mask_value", "sample_failure_status",
+    "sample_order_columns",
     "sanitize_sample_rows",
     "within_safety_threshold",
 )

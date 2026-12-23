@@ -113,6 +113,7 @@ PROGRAMMABLE_QUERIES: tuple[QuerySpec, ...] = (
                sed.referenced_database_name AS target_database,
                sed.referenced_schema_name AS target_schema,
                sed.referenced_entity_name AS target_object,
+               sed.referenced_minor_id AS target_column_id,
                tc.name AS target_column,
                sed.is_schema_bound_reference, sed.is_caller_dependent,
                sed.is_ambiguous, sed.referenced_id

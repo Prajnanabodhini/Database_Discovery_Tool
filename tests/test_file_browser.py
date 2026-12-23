@@ -1,4 +1,5 @@
 import json
+import hashlib
 import os
 from pathlib import Path
 import tempfile
@@ -21,10 +22,21 @@ def manifested_run(output: Path, database: str = "School", run_id: str = "202601
         "failed_stage_ids": [], "completed_stage_count": 20,
         "accounted_stage_count": 20, "expected_stage_count": 20,
     }
-    (metadata / "manifest.json").write_text(json.dumps({"run_id": run_id, "database": database, "configuration": {"discovery_mode": "metadata"}, "stages": [], "lifecycle": lifecycle}), encoding="utf-8")
+    manifest_path = metadata / "manifest.json"
+    manifest_path.write_text(json.dumps({"run_id": run_id, "database": database, "configuration": {"discovery_mode": "metadata"}, "stages": [], "lifecycle": lifecycle, "files": []}), encoding="utf-8")
     (metadata / "run_summary.json").write_text(json.dumps(summary), encoding="utf-8")
     (root / "99_Git_Handoff").mkdir()
     (root / "99_Git_Handoff" / "SAFE_TO_COMMIT_CHECKLIST.md").write_text("# Safe\n\n- PASS", encoding="utf-8")
+    checksum_path = metadata / "checksums.sha256"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"] = sorted({
+        path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()
+    } | {checksum_path.relative_to(root).as_posix()})
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    checksum_path.write_text("\n".join(
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(root).as_posix()}"
+        for path in sorted(path for path in root.rglob("*") if path.is_file() and path != checksum_path)
+    ) + "\n", encoding="utf-8")
     return root
 
 

@@ -10,6 +10,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import mssql_database_documenter.git_export as git_export_module
 from mssql_database_documenter.evidence_safety import audit_run_evidence
 from mssql_database_documenter.git_export import GitExportError, create_git_export
 from mssql_database_documenter.lifecycle import evaluate_lifecycle, full_stage_plan
@@ -25,6 +26,26 @@ def write_csv(path: Path, fieldnames: tuple[str, ...], rows: list[dict[str, obje
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(rows)
+
+
+def finalize_source_run(run: Path) -> None:
+    """Mirror the production manifest/checksum coverage for synthetic evidence."""
+    manifest_path = run / "00_Run_Metadata" / "manifest.json"
+    checksum_path = run / "00_Run_Metadata" / "checksums.sha256"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"] = sorted({
+        path.relative_to(run).as_posix()
+        for path in run.rglob("*") if path.is_file()
+    } | {
+        manifest_path.relative_to(run).as_posix(),
+        checksum_path.relative_to(run).as_posix(),
+    })
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    lines = [
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(run).as_posix()}"
+        for path in sorted(path for path in run.rglob("*") if path.is_file() and path != checksum_path)
+    ]
+    checksum_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def sample_run(base: Path) -> tuple[Path, Path]:
@@ -66,32 +87,43 @@ def sample_run(base: Path) -> tuple[Path, Path]:
     handoff = run / "99_Git_Handoff"
     handoff.mkdir(parents=True)
     (handoff / "SAFE_TO_COMMIT_CHECKLIST.md").write_text("# Safe to Commit Checklist\n", encoding="utf-8")
+    finalize_source_run(run)
     return run, sample
 
 
 def profile_run(base: Path) -> Path:
     run, _ = sample_run(base)
     identities = [
-        ("Value1", "Unknown", "NO_SENSITIVITY_SIGNAL", "nvarchar", "Alice Example", "Zara Example"),
-        ("Value2", "Unknown", "NO_SENSITIVITY_SIGNAL", "nvarchar", "42 Example Street", "99 Sample Road"),
-        ("EmailAddress", "PII", "BUILTIN_COLUMN_NAME", "nvarchar", "a@example.test", "z@example.test"),
-        ("PasswordValue", "Credential", "BUILTIN_COLUMN_NAME", "nvarchar", "hunter2", "open-sesame"),
-        ("ReviewedName", "Non-sensitive", "OVERRIDE: operator-reviewed label", "nvarchar", "Active", "Inactive"),
-        ("SequenceValue", "Unknown", "NO_SENSITIVITY_SIGNAL", "int", "1", "900"),
-        ("BinaryValue", "Unknown", "NO_SENSITIVITY_SIGNAL", "varbinary", "0x0102", "0xFEFF"),
+        ("Value1", "Unknown", "NO_SENSITIVITY_SIGNAL", "nvarchar", 0, 0, "Alice Example", "Zara Example"),
+        ("Value2", "Unknown", "NO_SENSITIVITY_SIGNAL", "nvarchar", 0, 0, "42 Example Street", "99 Sample Road"),
+        ("EmailAddress", "PII", "BUILTIN_COLUMN_NAME", "nvarchar", 0, 0, "a@example.test", "z@example.test"),
+        ("PasswordValue", "Credential", "BUILTIN_COLUMN_NAME", "nvarchar", 0, 0, "hunter2", "open-sesame"),
+        ("ReviewedName", "Non-sensitive", "OVERRIDE: operator-reviewed label", "nvarchar", 0, 0, "Active", "Inactive"),
+        ("SequenceValue", "Unknown", "NO_SENSITIVITY_SIGNAL", "int", 10, 0, "1", "900"),
+        ("BinaryValue", "Unknown", "NO_SENSITIVITY_SIGNAL", "varbinary", 0, 0, "0x0102", "0xFEFF"),
     ]
     write_csv(
         run / "13_Data_Profiling" / "SENSITIVITY_CLASSIFICATION.csv",
-        ("schema_name", "object_name", "column_name", "sensitivity_category", "masking_action", "evidence"),
+        ("schema_name", "object_name", "column_name", "data_type", "sensitivity_category", "masking_action", "evidence", "evidence_class", "confidence"),
         [
             {
                 "schema_name": "dbo", "object_name": "ProfileFixture", "column_name": column,
+                "data_type": data_type,
                 "sensitivity_category": category,
                 "masking_action": "REDACT" if category == "Credential" else "PRESERVE",
-                "evidence": evidence,
+                "evidence": evidence, "evidence_class": "UNKNOWN", "confidence": "HIGH",
             }
-            for column, category, evidence, _, _, _ in identities
+            for column, category, evidence, data_type, _, _, _, _ in identities
         ],
+    )
+    write_csv(
+        run / "05_Columns" / "COLUMN_CATALOGUE.csv",
+        ("schema_name", "object_name", "column_name", "data_type", "system_data_type", "precision", "scale"),
+        [{
+            "schema_name": "dbo", "object_name": "ProfileFixture", "column_name": column,
+            "data_type": data_type, "system_data_type": data_type,
+            "precision": precision, "scale": scale,
+        } for column, _, _, data_type, precision, scale, _, _ in identities],
     )
     write_csv(
         run / "13_Data_Profiling" / "COLUMN_PROFILE.csv",
@@ -99,6 +131,8 @@ def profile_run(base: Path) -> Path:
             "schema_name", "object_name", "column_name", "data_type",
             "sensitivity_category", "sensitivity_evidence", "minimum_value",
             "maximum_value", "total_rows", "null_percent", "distinct_count", "profile_status",
+            "extrema_status", "extrema_semantics_version", "extrema_base_type",
+            "extrema_serialization", "extrema_semantics",
         ),
         [
             {
@@ -107,8 +141,15 @@ def profile_run(base: Path) -> Path:
                 "sensitivity_evidence": evidence, "minimum_value": minimum,
                 "maximum_value": maximum, "total_rows": 10, "null_percent": 0,
                 "distinct_count": 2, "profile_status": "PROFILED",
+                "extrema_status": "UNSUPPORTED_TYPE" if data_type == "varbinary" else "AVAILABLE",
+                "extrema_semantics_version": "native-sql-v1", "extrema_base_type": data_type,
+                "extrema_semantics": "NATIVE_SQL_ORDER",
+                "extrema_serialization": {
+                    "nvarchar": "BOUNDED_NVARCHAR_4000", "int": "EXACT_INTEGER_TEXT",
+                    "varbinary": "OMITTED",
+                }[data_type],
             }
-            for column, category, evidence, data_type, minimum, maximum in identities
+            for column, category, evidence, data_type, _, _, minimum, maximum in identities
         ],
     )
     write_csv(
@@ -123,12 +164,93 @@ def profile_run(base: Path) -> Path:
             "value": "Alice Example", "value_count": 4, "total_rows": 10, "value_percent": 40,
         }],
     )
+    finalize_source_run(run)
     return run
 
 
 def read_csv_rows(path: Path) -> list[dict[str, str]]:
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         return list(csv.DictReader(handle))
+
+
+def typed_profile_run(base: Path, cases: list[dict[str, object]]) -> Path:
+    """Build native-profile-shaped typed evidence with trusted source inventories."""
+    run = profile_run(base)
+    classifications = []
+    columns = []
+    profiles = []
+    distributions = []
+    for case in cases:
+        declared = str(case.get("declared_type") or case["base_type"])
+        base_type = str(case["base_type"])
+        category = str(case.get("category") or "Unknown")
+        evidence = str(case.get("evidence") or "NO_SENSITIVITY_SIGNAL")
+        identity = {
+            "schema_name": "dbo", "object_name": "TypedFixture",
+            "column_name": str(case["column_name"]),
+        }
+        classifications.append({
+            **identity, "data_type": declared, "sensitivity_category": category,
+            "masking_action": "REDACT" if category == "Credential" else "PRESERVE",
+            "evidence": evidence, "evidence_class": "SYNTHETIC", "confidence": "HIGH",
+        })
+        columns.append({
+            **identity, "data_type": declared, "system_data_type": base_type,
+            "precision": case.get("precision", 0), "scale": case.get("scale", 0),
+        })
+        profiles.append({
+            **identity, "data_type": declared, "sensitivity_category": category,
+            "sensitivity_evidence": evidence,
+            "minimum_value": case.get("minimum_value", ""),
+            "maximum_value": case.get("maximum_value", ""),
+            "total_rows": 10, "null_percent": case.get("null_percent", 0),
+            "distinct_count": 2, "profile_status": case.get("profile_status", "PROFILED"),
+            "extrema_status": case.get("extrema_status", "AVAILABLE"),
+            "extrema_semantics": case.get(
+                "extrema_semantics",
+                "BIT_AS_TINYINT_NATIVE_ORDER" if base_type == "bit" else "NATIVE_SQL_ORDER",
+            ),
+            "extrema_semantics_version": case.get("semantics", "native-sql-v1"),
+            "extrema_base_type": case.get("profile_base_type", base_type),
+            "extrema_serialization": case.get("serialization", "EXACT_INTEGER_TEXT"),
+        })
+        if "distribution_value" in case:
+            distributions.append({
+                **identity, "sensitivity_category": category,
+                "sensitivity_evidence": evidence, "value": case["distribution_value"],
+                "value_count": 4, "total_rows": 10, "value_percent": 40,
+            })
+    write_csv(
+        run / "13_Data_Profiling" / "SENSITIVITY_CLASSIFICATION.csv",
+        ("schema_name", "object_name", "column_name", "data_type", "sensitivity_category", "masking_action", "evidence", "evidence_class", "confidence"),
+        classifications,
+    )
+    write_csv(
+        run / "05_Columns" / "COLUMN_CATALOGUE.csv",
+        ("schema_name", "object_name", "column_name", "data_type", "system_data_type", "precision", "scale"),
+        columns,
+    )
+    write_csv(
+        run / "13_Data_Profiling" / "COLUMN_PROFILE.csv",
+        ("schema_name", "object_name", "column_name", "data_type", "sensitivity_category", "sensitivity_evidence", "minimum_value", "maximum_value", "total_rows", "null_percent", "distinct_count", "profile_status", "extrema_status", "extrema_semantics", "extrema_semantics_version", "extrema_base_type", "extrema_serialization"),
+        profiles,
+    )
+    write_csv(
+        run / "13_Data_Profiling" / "LOW_CARDINALITY_VALUES.csv",
+        ("schema_name", "object_name", "column_name", "sensitivity_category", "sensitivity_evidence", "value", "value_count", "total_rows", "value_percent"),
+        distributions,
+    )
+    finalize_source_run(run)
+    return run
+
+
+def refresh_staged_checksums(exported: Path) -> None:
+    checksum_path = exported / "00_Run_Metadata" / "checksums.sha256"
+    lines = [
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(exported).as_posix()}"
+        for path in sorted(path for path in exported.rglob("*") if path.is_file() and path != checksum_path)
+    ]
+    checksum_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def mode_placeholder_run(base: Path, *, with_row: bool = False) -> Path:
@@ -143,6 +265,7 @@ def mode_placeholder_run(base: Path, *, with_row: bool = False) -> Path:
         "14_Samples/SAMPLE_INDEX.csv",
     ):
         write_csv(run / relative, ("status", "explanation"), rows)
+    finalize_source_run(run)
     return run
 
 
@@ -190,6 +313,7 @@ def derivative_report_run(base: Path) -> Path:
         json.dumps({"legacy_profile_value": DERIVATIVE_CANARY}),
         encoding="utf-8",
     )
+    finalize_source_run(run)
     return run
 
 
@@ -240,10 +364,121 @@ def masked_only_edge_run(base: Path) -> tuple[Path, tuple[str, ...]]:
         [{"schema_name": "dbo", "object_name": "Student", "column_name": column, "data_type": data_type}
          for column, data_type in data_types.items()],
     )
+    finalize_source_run(run)
     return run, tuple(values)
 
 
 class GitExportSamplePolicyTests(unittest.TestCase):
+    def test_i08_fx03_cross_domain_publication_matrix_preserves_sources_and_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+
+            accepted_base = base / "accepted"
+            accepted = typed_profile_run(
+                accepted_base, TypedPublicationContractTests.valid_cases()[:4],
+            )
+            accepted_before = {
+                path.relative_to(accepted).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in accepted.rglob("*") if path.is_file()
+            }
+            published = create_git_export(
+                accepted, output_root=accepted_base / "output",
+                git_export_root=accepted_base / "git",
+            )
+            accepted_after = {
+                path.relative_to(accepted).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in accepted.rglob("*") if path.is_file()
+            }
+            self.assertEqual(accepted_after, accepted_before)
+            accepted_rows = {
+                row["column_name"]: row
+                for row in read_csv_rows(published / "13_Data_Profiling" / "COLUMN_PROFILE.csv")
+            }
+            self.assertEqual(accepted_rows["BitFalse"]["minimum_value"], "0")
+            self.assertEqual(accepted_rows["IntNegative"]["minimum_value"], "'-1")
+            self.assertTrue(audit_run_evidence(published, require_git_export_policy=True).passed)
+
+            malformed_base = base / "malformed"
+            canary = "I08 Typed Admission Canary 99173"
+            malformed = typed_profile_run(malformed_base, [{
+                "column_name": "InvalidInt", "base_type": "int", "precision": 10,
+                "minimum_value": canary, "maximum_value": canary,
+                "distribution_value": canary, "serialization": "EXACT_INTEGER_TEXT",
+            }])
+            malformed_before = {
+                path.relative_to(malformed).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in malformed.rglob("*") if path.is_file()
+            }
+            safe_projection = create_git_export(
+                malformed, output_root=malformed_base / "output",
+                git_export_root=malformed_base / "git",
+            )
+            emitted = b"\n".join(path.read_bytes() for path in safe_projection.rglob("*") if path.is_file())
+            self.assertNotIn(canary.encode(), emitted)
+            self.assertTrue(audit_run_evidence(safe_projection, require_git_export_policy=True).passed)
+            self.assertEqual(
+                malformed_before,
+                {
+                    path.relative_to(malformed).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in malformed.rglob("*") if path.is_file()
+                },
+            )
+
+            rejected_base = base / "rejected"
+            rejected = typed_profile_run(
+                rejected_base, TypedPublicationContractTests.valid_cases()[:1],
+            )
+            profile = rejected / "13_Data_Profiling" / "COLUMN_PROFILE.csv"
+            profile.write_text(profile.read_text(encoding="utf-8-sig") + "\n", encoding="utf-8-sig")
+            with self.assertRaisesRegex(GitExportError, "checksum|integrity|manifest"):
+                create_git_export(
+                    rejected, output_root=rejected_base / "output",
+                    git_export_root=rejected_base / "git",
+                )
+            self.assertFalse((rejected_base / "git").exists())
+
+            aggregate_base = base / "aggregate"
+            aggregate_source = profile_run(aggregate_base)
+            aggregate_before = {
+                path.relative_to(aggregate_source).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in aggregate_source.rglob("*") if path.is_file()
+            }
+            aggregate = create_git_export(
+                aggregate_source, output_root=aggregate_base / "output",
+                git_export_root=aggregate_base / "git",
+                profile_value_policy="aggregate_only",
+            )
+            aggregate_text = "\n".join(
+                path.read_text(encoding="utf-8-sig", errors="replace")
+                for path in aggregate.rglob("*") if path.is_file()
+            )
+            for raw in ("Alice Example", "Zara Example", "42 Example Street", "99 Sample Road"):
+                self.assertNotIn(raw, aggregate_text)
+            self.assertEqual(
+                aggregate_before,
+                {
+                    path.relative_to(aggregate_source).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in aggregate_source.rglob("*") if path.is_file()
+                },
+            )
+
+            masked_base = base / "masked"
+            masked_source, _columns = masked_only_edge_run(masked_base)
+            masked = create_git_export(
+                masked_source, output_root=masked_base / "output",
+                git_export_root=masked_base / "git", sample_policy="masked_only",
+            )
+            for row in read_csv_rows(masked / "14_Samples" / "dbo__Student.csv"):
+                for value in row.values():
+                    self.assertTrue(
+                        not value
+                        or value == "[REDACTED]"
+                        or value == "[BINARY_REDACTED]"
+                        or value.startswith("[PUBMASK:"),
+                        value,
+                    )
+            self.assertTrue(audit_run_evidence(masked, require_git_export_policy=True).passed)
+
     def test_partial_run_is_rejected_before_publication_destination_creation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -483,6 +718,17 @@ class GitExportSamplePolicyTests(unittest.TestCase):
             self.assertEqual(policy["profile_value_policy"], "mask_unknown_text")
             self.assertEqual(policy["profile_values_masked"], 11)
             self.assertEqual(policy["profile_values_omitted"], 0)
+            self.assertEqual(
+                policy["artifact_transformation_count"],
+                len(policy["published_source_artifacts"]),
+            )
+            self.assertEqual(
+                sum(item.get("profile_values_masked", 0) for item in policy["artifact_transformations"]),
+                policy["profile_values_masked"],
+            )
+            self.assertTrue(policy["staged_actual_bytes_independently_verified"])
+            self.assertTrue(policy["staged_inventory_checksums_and_derivatives_verified"])
+            self.assertEqual(policy["source_scope"], {"database": "School", "run_id": "20260101"})
             self.assertEqual(manifest["git_export"], policy)
             self.assertEqual(
                 manifest["configuration"]["git_export_profile_value_policy"], "mask_unknown_text",
@@ -652,6 +898,7 @@ class GitExportSamplePolicyTests(unittest.TestCase):
                 ("schema_name", "object_name", "object_id", "legacy_free_text"),
                 [{"schema_name": "dbo", "object_name": "Student", "object_id": 1, "legacy_free_text": DERIVATIVE_CANARY}],
             )
+            finalize_source_run(run)
             exported = create_git_export(
                 run, output_root=base / "output", git_export_root=base / "git_export",
             )
@@ -723,6 +970,7 @@ class GitExportSamplePolicyTests(unittest.TestCase):
     def test_masked_only_rejects_duplicate_headers_and_row_width_mismatches(self) -> None:
         malformed = {
             "duplicate": "A,A\r\nx,y\r\n",
+            "casefold": "A,a\r\nx,y\r\n",
             "short": "A,B\r\nx\r\n",
             "wide": "A\r\nx,y\r\n",
         }
@@ -731,11 +979,30 @@ class GitExportSamplePolicyTests(unittest.TestCase):
                 base = Path(directory)
                 run, sample = sample_run(base)
                 sample.write_text(payload, encoding="utf-8")
+                finalize_source_run(run)
                 with self.assertRaises(GitExportError):
                     create_git_export(
                         run, output_root=base / "output", git_export_root=base / "git",
                         sample_policy="masked_only",
                     )
+                self.assertFalse((base / "git").exists())
+
+    def test_contracted_source_csv_rejects_casefold_headers_and_width_mismatch(self) -> None:
+        malformed = {
+            "casefold": "schema_name,Schema_Name,object_name\r\ndbo,dbo,T\r\n",
+            "short": "schema_name,object_name\r\ndbo\r\n",
+            "wide": "schema_name,object_name\r\ndbo,T,extra\r\n",
+        }
+        for label, payload in malformed.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                run, _ = sample_run(base)
+                catalogue = run / "04_Tables" / "TABLE_CATALOGUE.csv"
+                catalogue.parent.mkdir(parents=True, exist_ok=True)
+                catalogue.write_text(payload, encoding="utf-8")
+                finalize_source_run(run)
+                with self.assertRaisesRegex(GitExportError, "Contracted publication CSV is invalid"):
+                    create_git_export(run, output_root=base / "output", git_export_root=base / "git")
                 self.assertFalse((base / "git").exists())
 
     def test_independent_verifier_rejects_raw_and_local_mask_tokens_in_samples(self) -> None:
@@ -788,6 +1055,227 @@ class GitExportSamplePolicyTests(unittest.TestCase):
                 audit = audit_run_evidence(exported, require_git_export_policy=True)
                 self.assertFalse(audit.passed)
                 self.assertFalse(audit.checks["sample_values_masked"])
+
+
+class TypedPublicationContractTests(unittest.TestCase):
+    @staticmethod
+    def valid_cases() -> list[dict[str, object]]:
+        return [
+            {"column_name": "BitFalse", "base_type": "bit", "precision": 1, "minimum_value": "0", "maximum_value": "1", "serialization": "BOOLEAN_0_OR_1", "distribution_value": "0"},
+            {"column_name": "TinyZero", "base_type": "tinyint", "precision": 3, "minimum_value": "0", "maximum_value": "255", "serialization": "EXACT_INTEGER_TEXT"},
+            {"column_name": "IntNegative", "base_type": "int", "precision": 10, "minimum_value": "-1", "maximum_value": "2147483647", "serialization": "EXACT_INTEGER_TEXT", "distribution_value": "-1"},
+            {"column_name": "AliasInt", "declared_type": "dbo.synthetic_int", "base_type": "int", "precision": 10, "minimum_value": "'-2", "maximum_value": "2", "serialization": "EXACT_INTEGER_TEXT"},
+            {"column_name": "BigInt", "base_type": "bigint", "precision": 19, "minimum_value": "-9223372036854775808", "maximum_value": "9223372036854775807", "serialization": "EXACT_INTEGER_TEXT"},
+            {"column_name": "DecimalExact", "base_type": "decimal", "precision": 6, "scale": 2, "minimum_value": "-123.45", "maximum_value": "0.00", "serialization": "EXACT_DECIMAL_TEXT"},
+            {"column_name": "NumericExact", "base_type": "numeric", "precision": 5, "scale": 3, "minimum_value": "0.125", "maximum_value": "99.999", "serialization": "EXACT_DECIMAL_TEXT"},
+            {"column_name": "MoneyExact", "base_type": "money", "precision": 19, "scale": 4, "minimum_value": "-1.0000", "maximum_value": "2.5000", "serialization": "EXACT_DECIMAL_TEXT"},
+            {"column_name": "FloatFinite", "base_type": "float", "precision": 53, "minimum_value": "-1.5", "maximum_value": "1e+20", "serialization": "ROUND_TRIPPABLE_FLOAT_TEXT"},
+            {"column_name": "RealFinite", "base_type": "real", "precision": 24, "minimum_value": "0.0", "maximum_value": "3.4028235e+38", "serialization": "ROUND_TRIPPABLE_FLOAT_TEXT"},
+            {"column_name": "LeapDate", "base_type": "date", "minimum_value": "2024-02-29", "maximum_value": "9999-12-31", "serialization": "ISO_8601"},
+            {"column_name": "PreciseTime", "base_type": "time", "scale": 6, "minimum_value": "00:00:00", "maximum_value": "23:59:59.123456", "serialization": "ISO_8601"},
+            {"column_name": "DateTime", "base_type": "datetime", "scale": 3, "minimum_value": "1753-01-01T00:00:00", "maximum_value": "9999-12-31T23:59:59", "serialization": "ISO_8601"},
+            {"column_name": "DateTime2", "base_type": "datetime2", "scale": 6, "minimum_value": "0001-01-01T00:00:00", "maximum_value": "2026-12-17T12:34:56.123456", "serialization": "ISO_8601"},
+            {"column_name": "SmallDateTime", "base_type": "smalldatetime", "minimum_value": "1900-01-01T00:00:00", "maximum_value": "2079-06-06T23:59:00", "serialization": "ISO_8601"},
+            {"column_name": "DateTimeOffset", "base_type": "datetimeoffset", "scale": 6, "minimum_value": "2026-12-17T12:34:56.123456+05:30", "maximum_value": "2026-12-17T12:34:56-14:00", "serialization": "ISO_8601"},
+            {"column_name": "NullDate", "base_type": "date", "minimum_value": "", "maximum_value": "", "null_percent": 100, "extrema_status": "NO_NON_NULL_VALUES", "serialization": "ISO_8601"},
+            {"column_name": "SensitiveNumber", "base_type": "int", "precision": 10, "minimum_value": "123", "maximum_value": "456", "category": "PII", "evidence": "BUILTIN_COLUMN_NAME", "serialization": "EXACT_INTEGER_TEXT"},
+            {"column_name": "CredentialNumber", "base_type": "int", "precision": 10, "minimum_value": "123", "maximum_value": "456", "category": "Credential", "evidence": "BUILTIN_COLUMN_NAME", "serialization": "EXACT_INTEGER_TEXT"},
+            {"column_name": "BinaryValue", "base_type": "varbinary", "minimum_value": "0x01", "maximum_value": "0x02", "extrema_status": "UNSUPPORTED_TYPE", "serialization": "OMITTED"},
+            {"column_name": "ReviewedUnicode", "base_type": "nvarchar", "minimum_value": "नमस्ते-世界", "maximum_value": "Ω", "category": "Non-sensitive", "evidence": "OVERRIDE: reviewed safe label", "serialization": "BOUNDED_NVARCHAR_4000"},
+        ]
+
+    def test_valid_native_typed_matrix_preserves_exact_values_and_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            run = typed_profile_run(base, self.valid_cases())
+            before = {path.relative_to(run): hashlib.sha256(path.read_bytes()).hexdigest() for path in run.rglob("*") if path.is_file()}
+            exported = create_git_export(run, output_root=base / "output", git_export_root=base / "git")
+            after = {path.relative_to(run): hashlib.sha256(path.read_bytes()).hexdigest() for path in run.rglob("*") if path.is_file()}
+            self.assertEqual(before, after)
+            rows = {row["column_name"]: row for row in read_csv_rows(exported / "13_Data_Profiling" / "COLUMN_PROFILE.csv")}
+            self.assertEqual(rows["BitFalse"]["minimum_value"], "0")
+            self.assertEqual(rows["IntNegative"]["minimum_value"], "'-1")
+            self.assertEqual(rows["AliasInt"]["minimum_value"], "'-2")
+            self.assertNotEqual(rows["AliasInt"]["minimum_value"], "''-2")
+            self.assertEqual(rows["DecimalExact"]["maximum_value"], "0.00")
+            self.assertEqual(rows["FloatFinite"]["maximum_value"], "1e+20")
+            self.assertEqual(rows["PreciseTime"]["maximum_value"], "23:59:59.123456")
+            self.assertEqual(rows["DateTimeOffset"]["minimum_value"], "2026-12-17T12:34:56.123456+05:30")
+            self.assertEqual(rows["NullDate"]["minimum_value"], "")
+            self.assertEqual(rows["NullDate"]["maximum_value"], "")
+            self.assertRegex(rows["SensitiveNumber"]["minimum_value"], r"^\[MASKED:[0-9a-f]{16}\]$")
+            self.assertEqual(rows["CredentialNumber"]["minimum_value"], "[REDACTED]")
+            self.assertEqual(rows["BinaryValue"]["minimum_value"], "[BINARY_REDACTED]")
+            self.assertEqual(rows["ReviewedUnicode"]["minimum_value"], "नमस्ते-世界")
+            low = read_csv_rows(exported / "13_Data_Profiling" / "LOW_CARDINALITY_VALUES.csv")
+            self.assertEqual({row["column_name"]: row["value"] for row in low}["IntNegative"], "'-1")
+            self.assertTrue(audit_run_evidence(exported, require_git_export_policy=True).passed)
+
+    def test_malformed_typed_extrema_and_distribution_are_masked_without_canary(self) -> None:
+        canary = "Synthetic Typed Canary Person 7319"
+        cases = [
+            {"column_name": "IntText", "base_type": "int", "precision": 10, "minimum_value": canary, "maximum_value": canary, "distribution_value": canary, "serialization": "EXACT_INTEGER_TEXT"},
+            {"column_name": "DateText", "base_type": "date", "minimum_value": canary, "maximum_value": "2026-02-30", "serialization": "ISO_8601"},
+            {"column_name": "IntOverflow", "base_type": "int", "precision": 10, "minimum_value": "2147483648", "maximum_value": "-2147483649", "serialization": "EXACT_INTEGER_TEXT"},
+            {"column_name": "DecimalScale", "base_type": "decimal", "precision": 5, "scale": 2, "minimum_value": "1234.56", "maximum_value": "1.234", "serialization": "EXACT_DECIMAL_TEXT"},
+            {"column_name": "FloatTokens", "base_type": "float", "precision": 53, "minimum_value": "NaN", "maximum_value": "Infinity", "distribution_value": "1e+", "serialization": "ROUND_TRIPPABLE_FLOAT_TEXT"},
+            {"column_name": "BadOffset", "base_type": "datetimeoffset", "scale": 6, "minimum_value": "2026-12-17T12:00:00+15:00", "maximum_value": "2026-12-17T12:00:00.1234567+05:30", "serialization": "ISO_8601"},
+            {"column_name": "Formula", "base_type": "int", "precision": 10, "minimum_value": "=1", "maximum_value": "\x01-1", "distribution_value": "\u00a0@SUM(1,1)", "serialization": "EXACT_INTEGER_TEXT"},
+            {"column_name": "Oversized", "base_type": "bigint", "precision": 19, "minimum_value": "1" * 129, "maximum_value": "0", "serialization": "EXACT_INTEGER_TEXT"},
+            {"column_name": "ConflictingProof", "base_type": "int", "profile_base_type": "date", "precision": 10, "minimum_value": "7", "maximum_value": "8", "serialization": "EXACT_INTEGER_TEXT"},
+            {"column_name": "UnprovedReviewed", "base_type": "nvarchar", "minimum_value": "approved-looking raw label", "maximum_value": "still unproved", "category": "Non-sensitive", "evidence": "NOT_AN_OVERRIDE", "serialization": "BOUNDED_NVARCHAR_4000"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            exported = create_git_export(
+                typed_profile_run(base, cases), output_root=base / "output", git_export_root=base / "git",
+            )
+            emitted = b"\n".join(path.read_bytes() for path in exported.rglob("*") if path.is_file())
+            self.assertNotIn(canary.encode(), emitted)
+            rows = read_csv_rows(exported / "13_Data_Profiling" / "COLUMN_PROFILE.csv")
+            for row in rows:
+                for field in ("minimum_value", "maximum_value"):
+                    self.assertRegex(row[field], r"^(?:\[MASKED:[0-9a-f]{16}\]|\[REDACTED\])$")
+            low = read_csv_rows(exported / "13_Data_Profiling" / "LOW_CARDINALITY_VALUES.csv")
+            self.assertTrue(all(
+                row["value"].startswith("[MASKED:") or row["value"] == "[REDACTED]"
+                for row in low
+            ))
+            self.assertTrue(audit_run_evidence(exported, require_git_export_policy=True).passed)
+
+    def test_independent_verifier_rejects_semantic_tamper_after_digests_recomputed(self) -> None:
+        canary = "Synthetic Recomputed Digest Canary 441"
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            exported = create_git_export(
+                typed_profile_run(base, self.valid_cases()),
+                output_root=base / "output", git_export_root=base / "git",
+            )
+            profile = exported / "13_Data_Profiling" / "COLUMN_PROFILE.csv"
+            rows = read_csv_rows(profile)
+            next(row for row in rows if row["column_name"] == "IntNegative")["maximum_value"] = canary
+            write_csv(profile, tuple(rows[0]), rows)
+            refresh_staged_checksums(exported)
+            audit = audit_run_evidence(exported, require_git_export_policy=True)
+            self.assertFalse(audit.passed)
+            self.assertTrue(any("unproved typed profile value" in item for item in audit.violations))
+            self.assertNotIn(canary, "\n".join(audit.violations))
+
+    def test_missing_conflicting_and_ambiguous_authoritative_evidence_fails_closed(self) -> None:
+        mutations = ("missing classification", "conflicting classification", "duplicate identity")
+        for mutation in mutations:
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                run = typed_profile_run(base, self.valid_cases()[:1])
+                classification = run / "13_Data_Profiling" / "SENSITIVITY_CLASSIFICATION.csv"
+                rows = read_csv_rows(classification)
+                if mutation == "missing classification":
+                    rows = []
+                elif mutation == "conflicting classification":
+                    rows[0]["data_type"] = "date"
+                else:
+                    rows.append(dict(rows[0]))
+                write_csv(classification, tuple(read_csv_rows(classification)[0]), rows)
+                finalize_source_run(run)
+                with self.assertRaises(GitExportError):
+                    create_git_export(run, output_root=base / "output", git_export_root=base / "git")
+                self.assertFalse((base / "git").exists())
+
+    def test_source_manifest_and_checksum_admission_rejects_stale_or_ambiguous_evidence(self) -> None:
+        for mutation in ("changed file", "extra file", "duplicate manifest", "bad digest", "duplicate checksum", "missing checksum", "lifecycle conflict"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                run = typed_profile_run(base, self.valid_cases()[:1])
+                manifest_path = run / "00_Run_Metadata" / "manifest.json"
+                checksum_path = run / "00_Run_Metadata" / "checksums.sha256"
+                if mutation == "changed file":
+                    profile = run / "13_Data_Profiling" / "COLUMN_PROFILE.csv"
+                    profile.write_text(profile.read_text(encoding="utf-8-sig") + "\n", encoding="utf-8-sig")
+                elif mutation == "extra file":
+                    (run / "unexpected.txt").write_text("synthetic", encoding="utf-8")
+                elif mutation == "duplicate manifest":
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    manifest["files"].append(manifest["files"][0].swapcase())
+                    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                elif mutation == "bad digest":
+                    lines = checksum_path.read_text(encoding="utf-8").splitlines()
+                    lines[0] = "g" * 64 + lines[0][64:]
+                    checksum_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                elif mutation == "duplicate checksum":
+                    lines = checksum_path.read_text(encoding="utf-8").splitlines()
+                    checksum_path.write_text("\n".join(lines + [lines[0]]) + "\n", encoding="utf-8")
+                elif mutation == "missing checksum":
+                    checksum_path.unlink()
+                else:
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                    manifest["terminal_state"] = "FAILED"
+                    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                with self.assertRaises(GitExportError):
+                    create_git_export(run, output_root=base / "output", git_export_root=base / "git")
+                self.assertFalse((base / "git").exists())
+
+    def test_source_mutation_during_staging_and_existing_destination_are_safe(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            run = typed_profile_run(base, self.valid_cases()[:1])
+            manifest_path = run / "00_Run_Metadata" / "manifest.json"
+            real_project = git_export_module.project_csv
+            mutated = False
+
+            def mutate_then_project(source: Path, destination: Path, columns: tuple[str, ...]):
+                nonlocal mutated
+                if not mutated:
+                    manifest_path.write_text(manifest_path.read_text(encoding="utf-8") + " ", encoding="utf-8")
+                    mutated = True
+                return real_project(source, destination, columns)
+
+            with patch("mssql_database_documenter.git_export.project_csv", side_effect=mutate_then_project):
+                with self.assertRaisesRegex(GitExportError, "changed while"):
+                    create_git_export(run, output_root=base / "output", git_export_root=base / "git")
+            self.assertFalse((base / "git" / "MSSQL" / "School" / "run_20260101").exists())
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            run = typed_profile_run(base, self.valid_cases()[:1])
+            target = base / "git" / "MSSQL" / "School" / "run_20260101"
+            target.mkdir(parents=True)
+            sentinel = target / "sentinel.txt"
+            sentinel.write_text("preserve", encoding="utf-8")
+            with self.assertRaises((OSError, GitExportError)):
+                create_git_export(run, output_root=base / "output", git_export_root=base / "git")
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "preserve")
+
+    def test_source_reparse_marker_is_rejected_before_staging(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            run = typed_profile_run(base, self.valid_cases()[:1])
+            with patch(
+                "mssql_database_documenter.git_export.is_reparse_point",
+                side_effect=lambda path: path.name == "COLUMN_PROFILE.csv",
+            ):
+                with self.assertRaisesRegex(GitExportError, "reparse point"):
+                    create_git_export(run, output_root=base / "output", git_export_root=base / "git")
+            self.assertFalse((base / "git").exists())
+
+    def test_independent_verifier_rejects_recomputed_policy_transformation_counter(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            exported = create_git_export(
+                typed_profile_run(base, self.valid_cases()[:1]),
+                output_root=base / "output", git_export_root=base / "git",
+            )
+            policy_path = exported / "99_Git_Handoff" / "GIT_EXPORT_POLICY.json"
+            manifest_path = exported / "00_Run_Metadata" / "manifest.json"
+            policy = json.loads(policy_path.read_text(encoding="utf-8"))
+            policy["artifact_transformations"][0]["row_count"] += 1
+            policy_path.write_text(json.dumps(policy, indent=2) + "\n", encoding="utf-8")
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["git_export"] = policy
+            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            refresh_staged_checksums(exported)
+            audit = audit_run_evidence(exported, require_git_export_policy=True)
+            self.assertFalse(audit.passed)
+            self.assertTrue(any("transformation" in item for item in audit.violations))
 
 
 if __name__ == "__main__":

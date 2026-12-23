@@ -1,3 +1,3 @@
 """Generic, strictly read-only MSSQL documentation engine."""
 
-__version__ = "0.3.2"
+__version__ = "0.3.3"

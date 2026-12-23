@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from ..profiling import (
-    evaluate_run_data_read_safety,
+    DataReadProofContext, evaluate_run_data_read_safety,
     within_safety_threshold as _within_safety_threshold,
 )
 from ..runtime import object_key as _object_key, quote_identifier as _qid, write_csv as _csv
@@ -105,10 +105,20 @@ class RelationshipStagesMixin:
                     source_safety = evaluate_run_data_read_safety(
                         self, schema_name=str(row["source_schema"]),
                         object_name=str(row["source_object"]), object_type="USER_TABLE",
+                        proof_context=DataReadProofContext(
+                            "RELATIONSHIP_SOURCE", projected_columns=(str(row["source_column"]),),
+                            join_columns=(str(row["source_column"]),),
+                            column_ids=(int(source_column["column_id"]),) if source_column and source_column.get("column_id") is not None else (),
+                        ),
                     )
                     target_safety = evaluate_run_data_read_safety(
                         self, schema_name=str(row["target_schema"]),
                         object_name=str(row["target_object"]), object_type="USER_TABLE",
+                        proof_context=DataReadProofContext(
+                            "RELATIONSHIP_TARGET", projected_columns=(str(row["target_column"]),),
+                            join_columns=(str(row["target_column"]),),
+                            column_ids=(int(target_column["column_id"]),) if target_column and target_column.get("column_id") is not None else (),
+                        ),
                     )
                     if not source_safety.allowed or not target_safety.allowed:
                         denied = source_safety if not source_safety.allowed else target_safety

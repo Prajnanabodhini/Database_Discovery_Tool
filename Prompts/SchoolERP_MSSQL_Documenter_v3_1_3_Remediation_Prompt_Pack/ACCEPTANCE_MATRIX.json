@@ -1,0 +1,938 @@
+[
+  {
+    "id": "B01",
+    "prompt": "01",
+    "criterion": "Current real repo/branch/SHA, audited reference and ancestry/dirty state verified without Git writes; moved baseline reconciled.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "B02",
+    "prompt": "01",
+    "criterion": "Complete pack/master/protected scope/source audit and relevant AGENTS/current project docs read; authority and prior historical claims distinguished.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "B03",
+    "prompt": "01",
+    "criterion": "All five findings mapped to actual owning files, call sites, tests and risks; changed/new issues disclosed.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "B04",
+    "prompt": "01",
+    "criterion": "Bounded implementation/checkpoint order, owner authorization boundaries and no-live/no-publication plan documented.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "B05",
+    "prompt": "01",
+    "criterion": "Initial individual ledger and review/stop plan produced; no unsupported PASS or application changes.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "B06",
+    "prompt": "02",
+    "criterion": "Pinned accepted start and tracked corpus/blob inventory/delta/versions verified; historical packs/reports and checksum integrity preserved.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "B07",
+    "prompt": "02",
+    "criterion": "Clean isolated offline baseline established, no real settings/runtime evidence used or deleted; source/worktree preserved.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "B08",
+    "prompt": "02",
+    "criterion": "Actual registered SQL and driver-entry/guard inventory reviewed; no database or external operational query attempted.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "B09",
+    "prompt": "02",
+    "criterion": "Baseline compile/import/help/dry-run and full regression commands/results captured or exact dependency/runner gaps disclosed; no green claim for unrun check.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "B10",
+    "prompt": "02",
+    "criterion": "Both B-01 red cases and B-02 red canary reproduction attempted on pinned baseline synthetic inputs; actual red or justified evidence of pre-existing fix/nonreproduction recorded.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "B11",
+    "prompt": "02",
+    "criterion": "B-03 distinct DB, B-04 actual object-level failure and B-05 literal-hash red regressions attempted; actual results/gaps captured, no fabricated red.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "B12",
+    "prompt": "02",
+    "criterion": "Prior acceptance IDs mapped, scope and evidence/fingerprint/authorization ledger established; exact next step accepted.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "S01",
+    "prompt": "03",
+    "criterion": "All runtime user-data entry points mapped to proof context, read kind, selected/filter/order/join fields, mode bounds and final guarded cursor.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "S02",
+    "prompt": "03",
+    "criterion": "Authoritative root exists uniquely; missing root not fabricated; mismatched object ID/name/type, case ambiguity and absent projection proof denied.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "S03",
+    "prompt": "03",
+    "criterion": "Transitive view to computed expression to UDF to outside DB/provider path denied with sanitized reason before driver attempt.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "S04",
+    "prompt": "03",
+    "criterion": "Nested view/UDF/synonym/CLR/opaque dependencies and relevant computed expressions traversed or conservatively denied.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "S05",
+    "prompt": "03",
+    "criterion": "Direct safe physical table projection still permitted under mode/proof with exact selected columns; unsafe/unproved projection or ORDER BY/filter/join denied, no SELECT * bypass.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "S06",
+    "prompt": "03",
+    "criterion": "Local-only transitive computed path with complete proof allowed or documented safe conservative exclusion required by actual unavailable evidence; no blanket rejection of demonstrably safe direct reads.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "S07",
+    "prompt": "03",
+    "criterion": "Stable object/column ID/minor-ID/collation-aware evidence used; unresolved source/target/attribution or same-name ambiguous identities fail closed.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "S08",
+    "prompt": "03",
+    "criterion": "Positive catalogue visibility/completeness proven or unknown/inaccessible/unsupported safely denied; existing RLS/external/opaque safety retained.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "S09",
+    "prompt": "03",
+    "criterion": "Cycle/budget/cache proof contexts safe for different projections and no infinite loop; decision reason/evidence/path redacted and truthful.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "S10",
+    "prompt": "03",
+    "criterion": "Samples, exact counts, profiles, distributions, relationships/orphans and all alternative helper/public paths enforce denial before driver calls in both data modes.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "S11",
+    "prompt": "03",
+    "criterion": "Metadata and metadata+logic no user-data scans; configured DB allowlist, SELECT guard, cleanup and hard bounds preserved.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "S12",
+    "prompt": "03",
+    "criterion": "Permanent integrated red-to-green negative driver-call and positive safe-read regressions plus prior safety tests pass.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P01",
+    "prompt": "04",
+    "criterion": "Positive allowed artifact/field and derivation data-flow documented; unsupported/unproved representations omitted or rejected; no raw publication mode.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P02",
+    "prompt": "04",
+    "criterion": "Actual malformed unknown int/date profile value (extrema and distribution) cannot survive default export; synthetic canary absent in all emitted bytes/decoded artifacts.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P03",
+    "prompt": "04",
+    "criterion": "Independent verifier validates actual staged typed value content, rejects semantically tampered artifacts even if policy/checksums recomputed.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P04",
+    "prompt": "04",
+    "criterion": "Type/identity/classification/semantic provenance version coherent; mismatched, missing, ambiguous, conflicting or legacy unproved typed values withheld or rejected.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P05",
+    "prompt": "04",
+    "criterion": "Canonical numeric and temporal lexical/range/finite/precision validation; invalid calendar/range/exponent/NaN/Infinity/oversize cannot pass numeric/date labels.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P06",
+    "prompt": "04",
+    "criterion": "Correct valid zero/false/negative/null/blank/Decimal and supported temporal precision; no exact-value float loss and no double formula neutralization.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P07",
+    "prompt": "04",
+    "criterion": "Sensitive/credential/binary and valid reviewed override precedence preserved; unknown/unvalidated labels cannot bypass protection.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P08",
+    "prompt": "04",
+    "criterion": "CSV/schema/row/duplicate path/header/width checks and spreadsheet formula handling validated before and after representation escaping.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P09",
+    "prompt": "04",
+    "criterion": "Source run admissibility: lifecycle/manifest actual inventory, version and checksums verified; corrupt/stale/missing/unexpected records and unproved source rejected safely.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P10",
+    "prompt": "04",
+    "criterion": "Path/symlink/junction/reparse and source containment, duplicate normalized identity and stale/incomplete run protections preserved.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P11",
+    "prompt": "04",
+    "criterion": "All four synthetic sample/profile policy pairs verified across actual structured and derived outputs; masked-only transforms every nonempty cell and aggregate-only withholds every value label.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P12",
+    "prompt": "04",
+    "criterion": "Source hashes before/after unchanged, staged audit/copy failure leaves no new final publishable target, existing destination safe, valid output durable across process exit.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P13",
+    "prompt": "04",
+    "criterion": "Actual policy/schema version, per-artifact omission/transformation counts, privacy review required, source and staging verification evidence truthful and no absolute anonymization claim.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "P14",
+    "prompt": "04",
+    "criterion": "Permanent integration tests reproduce malformed source, valid typed cases, tamper and failure/containment; no real evidence/publication.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "E01",
+    "prompt": "05",
+    "criterion": "Explicit actual category/query/stage/status/feature/error mapping; no fragile substring-only alias or unrelated category contamination.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "E02",
+    "prompt": "05",
+    "criterion": "ERROR_RECORDED actual object-level column_profile failure within stage PASS/warning cannot become complete metric availability.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "E03",
+    "prompt": "05",
+    "criterion": "Versioned category/identity/row/field evidence state and reason/provenance emitted, parsed and preserved in comparison.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "E04",
+    "prompt": "05",
+    "criterion": "Positive observed identities and successful fields retained when other metrics failed/skipped; truthful partial coverage.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "E05",
+    "prompt": "05",
+    "criterion": "Missing/invalid schema, duplicate keys, missing artifacts, legacy header-only distinguished from genuinely queried complete empty.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "E06",
+    "prompt": "05",
+    "criterion": "Mode/size/type/safety/permission/error/unsupported/unavailable states and null/zero/false/blank/not applicable distinguished.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "E07",
+    "prompt": "05",
+    "criterion": "Pair field comparisons, deltas and status use compatible available metrics only; exact vs estimate, masking, units, population/mode and extrema semantics handled.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "E08",
+    "prompt": "05",
+    "criterion": "No unsupported absence/change/unchanged or timeline event from unavailable/failed fields; diagnostic state changes distinguished.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "E09",
+    "prompt": "05",
+    "criterion": "Lifecycle operation completion and evidence completeness remain distinct; old cancellation/partial/failed export protections intact.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "E10",
+    "prompt": "05",
+    "criterion": "Producer-to-loader/comparison/UI/CLI and JSON/CSV/HTML fixture tests reconcile row/pair/field/category counts and filter/pagination; no source mutation.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "E11",
+    "prompt": "05",
+    "criterion": "Legacy/incomplete evidence read conservatively without in-place upgrades; producer/reader compatibility documented.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C01",
+    "prompt": "06",
+    "criterion": "Versioned sanitized source identity separated from principal/visibility/coverage and category/field compatibility; no secret or raw login/host disclosure.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C02",
+    "prompt": "06",
+    "criterion": "Different DB names or same-name separate server cases distinguished by positive evidence or explicit unknown; no guessed chronology or assumed school mapping.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C03",
+    "prompt": "06",
+    "criterion": "Effective permissions/visibility evidence represented conservatively; same SID/DB name alone is not compatible completeness.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C04",
+    "prompt": "06",
+    "criterion": "Logical structural identity matching across DBs unambiguous and collation/case collisions unresolved; never reuse object IDs across servers as logical identity.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C05",
+    "prompt": "06",
+    "criterion": "Distinct-source commonly observed compatible schema fields compare CHANGED or UNCHANGED truthfully (original B-03 reproduced green).",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C06",
+    "prompt": "06",
+    "criterion": "One-side presence with positive comparable missing-side coverage and valid identity supports source-relative structural difference, not causal history.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C07",
+    "prompt": "06",
+    "criterion": "One-side presence under partial/unknown/unproved/mode-limited coverage remains observed presence with unknown absence; no false ADDED/REMOVED.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C08",
+    "prompt": "06",
+    "criterion": "Same-source changed visibility cannot silently look like disappearance; compatible positively observed fields remain useful when other scope differs.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C09",
+    "prompt": "06",
+    "criterion": "Field/metric deltas only compatible actual observations, no unsupported numeric deltas/false definition equality or business equivalence.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C10",
+    "prompt": "06",
+    "criterion": "Two and three-run pair-specific statuses; same-source valid timeline/reversion retained, mixed-source temporal events not fabricated.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C11",
+    "prompt": "06",
+    "criterion": "Category status and summary accurately reflect pair/field evidence and observed vs unknown coverage; no blanket NOT_COMPARABLE or fake complete summary.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C12",
+    "prompt": "06",
+    "criterion": "Legacy/mixed-mode/local-vs-export omitted fields treated conservatively; no in-place edits or silent reclassification.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C13",
+    "prompt": "06",
+    "criterion": "CLI/Web/API, filter/pagination and JSON/CSV/static HTML export counts/status/reasons preserved and reconciled, no implicit export.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "C14",
+    "prompt": "06",
+    "criterion": "Producer-to-comparison cross-source, same-source and mixed three-run synthetic tests pass; no connection or canonical artifact mutation.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "H01",
+    "prompt": "07",
+    "criterion": "All relevant definition hash producers/consumers identified; versioned digest scheme and representation provenance clear.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "H02",
+    "prompt": "07",
+    "criterion": "Original literal case/whitespace difference produces distinct reliable fingerprint; status/diff coherent.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "H03",
+    "prompt": "07",
+    "criterion": "Quoted/bracket identifiers, escaped delimiters and Unicode preserved; scheme deterministic and no lossy meaning-bearing normalization.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "H04",
+    "prompt": "07",
+    "criterion": "Exact textual change vs formatting and semantic behavior distinguished; documented encoding/line-end policy, no semantic equivalence overclaim.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "H05",
+    "prompt": "07",
+    "criterion": "Missing/encrypted/inaccessible/empty/invalid hash proof safely unavailable; no fabricated equality.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "H06",
+    "prompt": "07",
+    "criterion": "Legacy normalized vs new/different scheme conservative; no rehash from redacted text as authoritative or historical edits.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "H07",
+    "prompt": "07",
+    "criterion": "Sanitized text/redaction separate from captured fingerprint; no raw SQL/secret publication; redacted diff or contradiction status accurately explained.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "H08",
+    "prompt": "07",
+    "criterion": "Views/procedures/functions/triggers producer and two/three-run comparison/export integration tests verify scheme, filters, status/diff and no unsupported timeline.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "H09",
+    "prompt": "07",
+    "criterion": "No discovered SQL executed; previous definition diff/privacy tests and local canonical evidence protection retained.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "I01",
+    "prompt": "08",
+    "criterion": "Actual CLI/Web/launcher/compatibility entry points and driver guard/allowlist audited; no bypass/new arbitrary capability.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "I02",
+    "prompt": "08",
+    "criterion": "End-to-end synthetic producer, persistence, loader, compare and publication cases exercise actual boundaries and expected denials/positive results.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "I03",
+    "prompt": "08",
+    "criterion": "Versioned contract compatibility table for all new schemas and old/unknown/invalid/source-export combinations; no legacy mutation or unsupported claim.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "I04",
+    "prompt": "08",
+    "criterion": "Prior A-03 masked-only/exclude/aggregate-only privacy and A-05 native extrema/precision/bounds preserved.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "I05",
+    "prompt": "08",
+    "criterion": "Prior A-06 allowlist, A-07 lifecycle and A-08 cleanup independent rollback/close/primary error, cancellation/lazy roots preserved.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "I06",
+    "prompt": "08",
+    "criterion": "Cross-school vs history and partial field evidence reflected across UI/CLI/exports; summary/filter/page counts align.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "I07",
+    "prompt": "08",
+    "criterion": "Publication-specific vs local reports, source/stage admission and atomic destination/containment preserved; independent verifier tested.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "I08",
+    "prompt": "08",
+    "criterion": "Source hashes before/after, no DB/network/external SQL or implicit default runtime roots during offline integration.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "I09",
+    "prompt": "08",
+    "criterion": "No scope creep/new unapproved dependency; all discovered material integration issues resolved or blocked with re-entry.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "T01",
+    "prompt": "09",
+    "criterion": "Every new mandatory offline finding ID linked to actual permanent executable test or appropriate review evidence; no invented names.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "T02",
+    "prompt": "09",
+    "criterion": "Red-to-green provenance for all five baseline findings documented with actual results or honest nonreproduction reason.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "T03",
+    "prompt": "09",
+    "criterion": "Negative actual production caller/proof and stage verifier tests confirm no affected driver call/no final publishable destination.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "T04",
+    "prompt": "09",
+    "criterion": "Positive safe physical read, valid typed value, observed cross-source, compatible fields and genuine changed definition tests pass.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "T05",
+    "prompt": "09",
+    "criterion": "Full synthetic regression catalogue covered by named deterministic tests, including legacy/partial/three-run/manifest/tamper cases.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "T06",
+    "prompt": "09",
+    "criterion": "Historical tests retained and strengthened; no unjustified skip/xfail/removal/weakened assertions or fake results.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "T07",
+    "prompt": "09",
+    "criterion": "Actual focused runner commands, exit codes, results and traceability completeness check pass; offline temporary fixtures only.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "T08",
+    "prompt": "09",
+    "criterion": "Prior reopened IDs and protected source/test scope mapped; no new unresolved material issue; no raw/private artifacts.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "M01",
+    "prompt": "10",
+    "criterion": "Product/package version convention and runtime/install/metadata/help labels aligned for authorized v3.1.3 target; historical version facts preserved.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "M02",
+    "prompt": "10",
+    "criterion": "Current sanitized remediation report and supersession of historical status accurate, no premature freeze; actual acceptance and evidence status.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "M03",
+    "prompt": "10",
+    "criterion": "README/operator guide/safety/output/help/docs reflect computed read proof, typed publication criteria and explicit private/publication separation.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "M04",
+    "prompt": "10",
+    "criterion": "Docs correctly distinguish source identity/coverage/observed fields, cross-school vs history, partial/unknown availability and definition hash scheme.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "M05",
+    "prompt": "10",
+    "criterion": "Legacy compatibility and actual command/mode/authorization/limits documented; no missing or misleading status, no full-readonly live or unsafe publication claim.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "M06",
+    "prompt": "10",
+    "criterion": "Historical packs/reports/checksums unchanged, active v3.1.3 pack integrity and prompt sequence correct.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "M07",
+    "prompt": "10",
+    "criterion": "Focused version/help/docs/config tests and scope diff pass; no hidden semantic changes in doc-only step.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "O01",
+    "prompt": "11",
+    "criterion": "Fresh complete offline pytest suite, compile/import/help/dry-run, fixed-argv self-test and dependency sanity pass in controlled candidate environment; actual results and skips disclosed.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "O02",
+    "prompt": "11",
+    "criterion": "All registered SQL and dynamic execution paths use final guard; no external/discovered/admin/mutation action; B-01 proof independently challenged.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "O03",
+    "prompt": "11",
+    "criterion": "Configured DB allowlist, single connection/timeout/cleanup, mode bounds, cancellation and no runtime evidence roots/ODBC calls independently verified.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "O04",
+    "prompt": "11",
+    "criterion": "All actual publication representation paths and typed admission/source integrity/independent verifier adversarial synthetic canaries pass; no real artifact publication.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "O05",
+    "prompt": "11",
+    "criterion": "Path containment/reparse/junction/failure atomicity and durable export, source preservation, Web local-only/origin/CSRF/action and safe renderers independently audited.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "O06",
+    "prompt": "11",
+    "criterion": "Cross-source/partial/definition contract independent fixtures including genuine positive and negative outcomes, legacy, filters and exports pass.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "O07",
+    "prompt": "11",
+    "criterion": "Tracked/staged paths/corpus scanned for secrets/DB/runtime artifacts, historical/New pack hashes verified; limitations disclosed, no raw secret values.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "O08",
+    "prompt": "11",
+    "criterion": "Actual baseline-to-candidate inventory/diff, owning source and public entry point semantic review, source/workflow/contract fingerprint captured.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "O09",
+    "prompt": "11",
+    "criterion": "Each prior current mandatory offline ID reconciled; no open P0/P1/P2 or failed gate; limitations and re-entry plan recorded if any.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "O10",
+    "prompt": "11",
+    "criterion": "No unauthorized writes/source mutation/DB or operational network connections, actual report and candidate evidence ready for Windows CI.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "W01",
+    "prompt": "12",
+    "criterion": "Owner-approved branch/checkpoint/push scope or existing candidate, exact SHA and tree identity verified; no unrelated files/history rewrite.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "W02",
+    "prompt": "12",
+    "criterion": "Actual Windows Python 3.11 workflow configured for full offline suite, compile/import, clean roots and no live settings/artifacts.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "W03",
+    "prompt": "12",
+    "criterion": "Exact candidate SHA checked out per real run/job log; conclusion successful, required steps complete.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "W04",
+    "prompt": "12",
+    "criterion": "Full CI test/subtest counts, actual skips/results/dependencies and Windows path coverage verified; no badge-only or stale CI claim.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "W05",
+    "prompt": "12",
+    "criterion": "Any failure/change invalidated and re-run through relevant offline + new exact SHA CI; final documentation-only delta handling truthful.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "W06",
+    "prompt": "12",
+    "criterion": "Sanitized candidate fingerprint, run/job URLs/IDs and scope ledger accepted before DB1 authorization; no live DB yet.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V01",
+    "prompt": "13",
+    "criterion": "Fresh explicit one-target DB1 authorization covers actual candidate, identity, mode limits, private local outputs, safe window and least privilege; no implicit DB2 approval.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V02",
+    "prompt": "13",
+    "criterion": "Exact unchanged green candidate and offline preflight verified, fixed approved identity/capability result matches configured DB1; cleanup and no unexpected target.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V03",
+    "prompt": "13",
+    "criterion": "Actual authorized DB1 metadata run verifies expected mode-aware stage/terminal status, no user-data scans, no discovered/external execution; manifest/checksums checked.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V04",
+    "prompt": "13",
+    "criterion": "Actual authorized DB1 metadata+logic run, new definition/identity/availability provenance and integrity verified, no user-data scans/discovered/external execution.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V05",
+    "prompt": "13",
+    "criterion": "Separate bounded DB1 safe-profile mode acceptance and actual run; read-safety denials before affected data calls, valid bounded projections and truthful field evidence; no unsafe probes or full-readonly.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V06",
+    "prompt": "13",
+    "criterion": "DB1 all artifacts private, actual file inventories/checksums and privacy audit independently verified, status and any contained warnings accepted without waiving mandatory proof.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V07",
+    "prompt": "13",
+    "criterion": "DB1 lifecycle and connection cleanup, configured bounds/safe window, sanitized observed/denied/partial counts recorded; no DB mutation or unapproved target/data access.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V08",
+    "prompt": "13",
+    "criterion": "DB1 source digests/private approved snapshot provenance for next offline gates; prior historical and DB2 evidence untouched; no real publication.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V09",
+    "prompt": "14",
+    "criterion": "Fresh separate DB2 approval for exact candidate, actual identity, mode limits, private destinations, safe window and least privilege (no inherited DB1 approval).",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V10",
+    "prompt": "14",
+    "criterion": "Unchanged green candidate and DB2 offline preflight/fixed identity capability verifies actual target independent of DB1, protected cleanup.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V11",
+    "prompt": "14",
+    "criterion": "Actual authorized DB2 metadata run verifies expected stage/terminal/warning/mode status, no user-data scans/discovered/external action; manifest/checksum audit.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V12",
+    "prompt": "14",
+    "criterion": "Actual authorized DB2 metadata+logic run verifies definition scheme/identity/availability provenance and integrity, no user-data scans/discovered/external action.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V13",
+    "prompt": "14",
+    "criterion": "Separately authorized bounded DB2 safe-profile run verifies allowed physical projection and denied unsafe/unproved paths, partial metric evidence, no full-readonly/unsafe probing.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V14",
+    "prompt": "14",
+    "criterion": "DB2 manifest/checksum file inventories/private privacy audit independently verified; contained warning acceptance only where mandatory proof intact.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V15",
+    "prompt": "14",
+    "criterion": "DB2 actual sanitized lifecycle/connection cleanup, limits and observed/partial coverage, no external or unapproved data access/mutation.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "V16",
+    "prompt": "14",
+    "criterion": "DB2 source digests and DB1 preservation verified for approved offline snapshots; no DB1 reconnect, shared mutable evidence or publication.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "Q01",
+    "prompt": "15",
+    "criterion": "Owner-approved offline local use of verified distinct DB1/DB2 real snapshots, school alias mapping known privately, exact candidate/source provenance and source digests checked.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "Q02",
+    "prompt": "15",
+    "criterion": "Actual offline cross-school metadata+logic comparison executed on distinct verified sources (not same-DB history or synthetic substitute); no ODBC/network access.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "Q03",
+    "prompt": "15",
+    "criterion": "Useful both-observed structural comparison verified against actual local sources; no blanket NOT_COMPARABLE solely due to database-name mismatch, no fabricated changes.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "Q04",
+    "prompt": "15",
+    "criterion": "One-side presence and positive/unknown absence decisions accurately reflect actual coverage; real rare-case absence disclosed with synthetic coverage, no unproved additions/removals.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "Q05",
+    "prompt": "15",
+    "criterion": "Approved safe-profile snapshots verify field/metric compatibility, partial evidence and no unsupported numeric delta; definitions scheme available only when proved.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "Q06",
+    "prompt": "15",
+    "criterion": "No cross-source chronology/reversion/causal or business equivalence claim; mixed-mode/legacy/export limits explicit.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "Q07",
+    "prompt": "15",
+    "criterion": "Actual categories/row/pair/field/filter/page totals and Web/CLI evidence reasons reconcile; explicit private JSON/CSV/static HTML exports safe and complete per contract.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "Q08",
+    "prompt": "15",
+    "criterion": "In-memory comparison creates no implicit output, approved export contained/private and source inventories/hashes unchanged; no original evidence edited/merged.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "Q09",
+    "prompt": "15",
+    "criterion": "Sanitized real smoke record with useful observed results and limits, no raw DB evidence or Git publication; any failure blocks.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "U01",
+    "prompt": "16",
+    "criterion": "Approved private real input sources and local derivative scope pinned, actual manifest/inventory/digests/admission checked; database connection hard blocked.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "U02",
+    "prompt": "16",
+    "criterion": "Synthetic all four publication policy pairs and malformed typed/source integrity/tamper/atomic/reparse cases retested successfully.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "U03",
+    "prompt": "16",
+    "criterion": "Actual private DB1 exclude+aggregate_only and exclude+mask_unknown_text derivatives independently verified, source integrity and no raw samples/publication.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "U04",
+    "prompt": "16",
+    "criterion": "Actual private DB2 equivalent two derivatives independently verified with same contract, source intact and no public publication.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "U05",
+    "prompt": "16",
+    "criterion": "All four real derivative file/checksum/policy/omission counts, typed value admission and independent actual bytes audit/durable readability pass; human review required.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "U06",
+    "prompt": "16",
+    "criterion": "Actual approved offline versioned report regeneration with no DB, no overwrite, hashes/manifest and honest legacy/source limitations.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "U07",
+    "prompt": "16",
+    "criterion": "Actual compatible real same-source two-run history checks and required compatible three-run same-source series; no fabricated events or substituted synthetic evidence, absent proof blocks.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "U08",
+    "prompt": "16",
+    "criterion": "Actual pair/field/timeline/metrics/definition/filter/pagination and explicit private JSON/CSV/static HTML comparison export evidence reconciles; uncertain outcomes truthful.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "U09",
+    "prompt": "16",
+    "criterion": "Before/after source hashes unchanged, no implicit default roots, no DB connection/unauthorized Git/data publication; limitations reported and prior cross-school evidence preserved.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "F01",
+    "prompt": "17",
+    "criterion": "Independent exact final SHA/branch/ancestry/tracked inventory and full baseline-to-final changed path review; mechanical vs semantic scope disclosed.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "F02",
+    "prompt": "17",
+    "criterion": "All B-01-B-05 closed with independent source/actual regression evidence, protected prior areas verified; no unresolved P0/P1/P2 within reviewed scope.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "F03",
+    "prompt": "17",
+    "criterion": "All commit/checkpoint scopes, authorizations, traceability and CI evidence reconciled; no hidden product changes or historical rewrite.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "F04",
+    "prompt": "17",
+    "criterion": "Fresh full offline suite/help/import/dry-run/self-test/SQL security and actual exact-final-SHA Windows CI all pass; no stale/circular future SHA claim.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "F05",
+    "prompt": "17",
+    "criterion": "Both separately authorized DB1/DB2 live mode gates and private integrity evidence valid for final source/contract; limitations and warnings honestly accepted only as allowed.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "F06",
+    "prompt": "17",
+    "criterion": "Actual distinct DB1-vs-DB2 offline comparison (useful observed fields and honest absence) and actual export/regeneration/same-source history smokes verified for final candidate.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "F07",
+    "prompt": "17",
+    "criterion": "Tracked/staged secret/runtime/artifact/privacy/path scan, no unauthorized data/Git/DB action or source mutation; human review/publication separation clear.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "F08",
+    "prompt": "17",
+    "criterion": "Product/package version, docs, compatibility contracts, historical/new prompt integrity and exact run evidence aligned.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "F09",
+    "prompt": "17",
+    "criterion": "All 156 mandatory current IDs independently reconciled individually PASS; historical criteria reopened reconciled and residual lower-priority risks accepted without waiving proof.",
+    "initial_status": "NOT RUN"
+  },
+  {
+    "id": "F10",
+    "prompt": "17",
+    "criterion": "Truthful READY or NOT READY TO FREEZE verdict, exact blockers/retest if any; no merge/tag/release/deploy/publish authorization, STOP.",
+    "initial_status": "NOT RUN"
+  }
+]

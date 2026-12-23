@@ -14,8 +14,15 @@ from mssql_database_documenter.profiling.sampler import (
     sample_failure_status,
     sanitize_sample_rows,
 )
+from mssql_database_documenter.profiling.read_safety import DataReadSafetyDecision
 from mssql_database_documenter.profiling.sensitivity import classify_sensitivity
 from mssql_database_documenter.safety import validate_read_only_sql
+
+
+SAFE_READ = DataReadSafetyDecision(
+    True, "ELIGIBLE_LOCAL_ONLY_DATA_READ", (), ("dbo.Synthetic",),
+    ("SYNTHETIC_COMPLETE_PROOF",),
+)
 
 
 class SamplerTests(unittest.TestCase):
@@ -59,12 +66,13 @@ class SamplerTests(unittest.TestCase):
             schema_name="reporting", object_name="CurrentStudents", object_type="VIEW",
             requested_rows=7, sample_tables=True, sample_views=True,
             sample_large_tables=True, estimated_rows=None, profile_large_table_threshold=10,
-            view_eligibility=eligibility,
+            view_eligibility=eligibility, read_safety=SAFE_READ,
+            projection_columns=("StudentId",),
         )
         self.assertTrue(plan.enabled)
         self.assertEqual(eligibility.status, VIEW_SAMPLE_ALLOWED_STATUS)
         self.assertEqual(plan.ordering_strategy, "UNORDERED_TOP_VIEW")
-        self.assertEqual(plan.sql, "SELECT TOP (7) * FROM [reporting].[CurrentStudents]")
+        self.assertEqual(plan.sql, "SELECT TOP (7) [StudentId] FROM [reporting].[CurrentStudents]")
         validate_read_only_sql(plan.sql)
 
     def test_view_plan_without_eligibility_evidence_fails_closed(self) -> None:
@@ -75,9 +83,9 @@ class SamplerTests(unittest.TestCase):
             estimated_rows=None, profile_large_table_threshold=10,
         )
         self.assertFalse(plan.enabled)
-        self.assertEqual(plan.status, VIEW_SAMPLE_DENIED_STATUS)
+        self.assertEqual(plan.status, "SKIPPED_UNSAFE_OR_UNPROVEN_DATA_DEPENDENCY")
         self.assertEqual(plan.sql, "")
-        self.assertIn("VIEW_ELIGIBILITY_EVIDENCE_NOT_PROVIDED", plan.eligibility_reason)
+        self.assertIn("READ_SAFETY_PROOF_NOT_PROVIDED", plan.eligibility_reason)
 
     def test_local_only_view_is_sample_eligible(self) -> None:
         eligibility = self.eligibility(
@@ -200,7 +208,8 @@ class SamplerTests(unittest.TestCase):
             schema_name="dbo", object_name="Student", object_type="USER_TABLE",
             requested_rows=5, sample_tables=True, sample_views=True,
             sample_large_tables=True, estimated_rows=10,
-            profile_large_table_threshold=100,
+            profile_large_table_threshold=100, read_safety=SAFE_READ,
+            projection_columns=("StudentId",),
         )
         self.assertTrue(plan.enabled)
         self.assertEqual(plan.status, "READY")
@@ -221,6 +230,8 @@ class SamplerTests(unittest.TestCase):
             sample_large_tables=True, estimated_rows=2_000_000,
             profile_large_table_threshold=100_000,
             primary_keys=({"column_name": "AttendanceId", "key_ordinal": 1},),
+            read_safety=SAFE_READ,
+            projection_columns=("AttendanceId",),
         )
         self.assertTrue(plan.enabled)
         self.assertEqual(plan.ordering_strategy, "PRIMARY_KEY")
@@ -234,6 +245,8 @@ class SamplerTests(unittest.TestCase):
             schema_name="dbo", object_name="Ledger", object_type="USER_TABLE",
             requested_rows=3, sample_tables=True, sample_views=True,
             sample_large_tables=True, estimated_rows=None, profile_large_table_threshold=100,
+            read_safety=SAFE_READ,
+            projection_columns=("Code",),
         )
         unordered = build_sample_plan(**common, indexes=({"index_id": 1, "index_name": "IX", "is_unique": False, "key_ordinal": 1, "column_name": "Code"},))
         unique = build_sample_plan(**common, indexes=({"index_id": 2, "index_name": "UX", "is_unique": True, "key_ordinal": 1, "column_name": "Code"},))
@@ -247,6 +260,8 @@ class SamplerTests(unittest.TestCase):
             schema_name="dbo", object_name="Archive", object_type="USER_TABLE",
             requested_rows=5, sample_tables=True, sample_views=True,
             sample_large_tables=False, estimated_rows=101, profile_large_table_threshold=100,
+            read_safety=SAFE_READ,
+            projection_columns=("ArchiveId",),
         )
         self.assertFalse(plan.enabled)
         self.assertEqual(plan.status, "SKIPPED_LARGE_TABLE_SAMPLING_DISABLED")
@@ -287,10 +302,10 @@ class SamplerTests(unittest.TestCase):
             run = SequentialRun(settings, "School")
             run.data = {
                 "columns": [
-                    {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "column_name": "StudentId", "column_id": 1, "data_type": "int"},
-                    {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "column_name": "StudNm", "column_id": 2, "data_type": "nvarchar"},
-                    {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "column_name": "RemoteComputed", "column_id": 3, "data_type": "int", "is_computed": True},
-                    {"schema_name": "reporting", "object_name": "StudentView", "object_type": "VIEW", "column_name": "EmailAddress", "column_id": 1, "data_type": "nvarchar"},
+                    {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "object_id": 42, "column_name": "StudentId", "column_id": 1, "data_type": "int", "is_computed": False, "is_hidden": False},
+                    {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "object_id": 42, "column_name": "StudNm", "column_id": 2, "data_type": "nvarchar", "is_computed": False, "is_hidden": False},
+                    {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "object_id": 42, "column_name": "RemoteComputed", "column_id": 3, "data_type": "int", "is_computed": True, "is_hidden": False},
+                    {"schema_name": "reporting", "object_name": "StudentView", "object_type": "VIEW", "column_name": "EmailAddress", "column_id": 1, "data_type": "nvarchar", "is_computed": False, "is_hidden": False},
                 ],
                 "table_sizes": [{"schema_name": "dbo", "object_name": "Student", "row_count": 50_000}],
                 "primary_keys": [{"schema_name": "dbo", "object_name": "Student", "column_name": "StudentId", "key_ordinal": 1}],
@@ -304,7 +319,8 @@ class SamplerTests(unittest.TestCase):
                 "dependencies": [{
                     "source_schema": "reporting", "source_object": "StudentView",
                     "target_schema": "dbo", "target_object": "Student",
-                    "referenced_id": 42,
+                    "referenced_id": 42, "source_column_id": 1,
+                    "target_column_id": 2, "target_column": "StudNm",
                 }, {
                     "source_schema": "dbo", "source_object": "Student",
                     "source_object_id": 42, "source_column_id": 3,
@@ -312,6 +328,7 @@ class SamplerTests(unittest.TestCase):
                     "target_object": "RemoteFunction",
                 }],
                 "tables": [{"schema_name": "dbo", "object_name": "Student", "object_id": 42}],
+                "functions": [],
                 "external_tables": [], "security_predicates": [],
                 "static_references": [], "synonyms": [],
             }
@@ -349,12 +366,16 @@ class SamplerTests(unittest.TestCase):
             run = SequentialRun(
                 Settings(
                     server="sql01", databases=("School",), output_root=Path(directory) / "output",
-                    discovery_mode="safe-profile", sample_row_limit=2, sample_views=True,
+                    discovery_mode="safe-profile", sample_row_limit=2, sample_tables=False,
+                    sample_views=True,
                 ),
                 "School",
             )
             run.data = {
-                "columns": [{"schema_name": "reporting", "object_name": "SlowView", "object_type": "VIEW", "column_name": "StudNm", "column_id": 1, "data_type": "nvarchar"}],
+                "columns": [
+                    {"schema_name": "reporting", "object_name": "SlowView", "object_type": "VIEW", "column_name": "StudNm", "column_id": 1, "data_type": "nvarchar", "is_computed": False, "is_hidden": False},
+                    {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "object_id": 42, "column_name": "StudNm", "column_id": 1, "data_type": "nvarchar", "is_computed": False, "is_hidden": False},
+                ],
                 "table_sizes": [], "primary_keys": [], "indexes": [], "extended_properties": [],
                 "views": [{
                     "schema_name": "reporting", "object_name": "SlowView",
@@ -365,16 +386,19 @@ class SamplerTests(unittest.TestCase):
                 "dependencies": [{
                     "source_schema": "reporting", "source_object": "SlowView",
                     "target_schema": "dbo", "target_object": "Student",
-                    "referenced_id": 42,
+                    "referenced_id": 42, "source_column_id": 1,
+                    "target_column_id": 1, "target_column": "StudNm",
                 }],
                 "tables": [{"schema_name": "dbo", "object_name": "Student", "object_id": 42}],
+                "functions": [],
                 "external_tables": [], "security_predicates": [],
                 "static_references": [], "synonyms": [],
             }
             run.fetch_dynamic = MagicMock(side_effect=RuntimeError("HYT00 query timeout"))
             run.prompt08_samples()
             with run.artifact("SAMPLE_INDEX.csv").open("r", encoding="utf-8-sig", newline="") as handle:
-                row = next(csv.DictReader(handle))
+                rows = {row["object_name"]: row for row in csv.DictReader(handle)}
+            row = rows["SlowView"]
             self.assertEqual(row["status"], "FAILED_TIMEOUT")
             self.assertEqual(row["returned_rows"], "0")
             self.assertEqual(row["object_type"], "VIEW")
@@ -395,6 +419,7 @@ class SamplerTests(unittest.TestCase):
                         "schema_name": "reporting", "object_name": "ExternalView",
                         "object_type": "VIEW", "column_name": "StudNm",
                         "column_id": 1, "data_type": "nvarchar",
+                        "is_computed": False, "is_hidden": False,
                     }],
                     "views": [{
                         "schema_name": "reporting", "object_name": "ExternalView",
@@ -408,7 +433,7 @@ class SamplerTests(unittest.TestCase):
                         "target_object": "Student", "referenced_id": "",
                     }],
                     "static_references": [], "synonyms": [],
-                    "tables": [], "external_tables": [], "security_predicates": [],
+                    "tables": [], "functions": [], "external_tables": [], "security_predicates": [],
                     "table_sizes": [], "primary_keys": [], "indexes": [],
                     "extended_properties": [],
                 }

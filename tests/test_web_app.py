@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 
 import main as launcher
 from mssql_database_documenter.config import ConfigurationError, Settings
+from mssql_database_documenter.lineage.static_sql import static_definition
 from mssql_database_documenter.web.app import create_app
 
 
@@ -19,7 +20,17 @@ def write_run(output: Path, run_id: str, database: str = "School", mode: str = "
     root = output / database / f"run_{run_id}"
     metadata = root / "00_Run_Metadata"
     metadata.mkdir(parents=True)
-    summary = {"run_id": run_id, "database": database, "server_alias": "[SANITIZED]", "timestamp_utc": "2026-01-01T00:00:00Z", "mode": mode, "status": "COMPLETED", "tool_version": "0.3.0", "sql_server_version": "16", "sample_rows": 0, "exact_row_counts": False, "completed_stage_count": 20, "warning_error_count": 0}
+    digest = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()
+    source_identity = {
+        "schema_version": "comparison-source-identity-v1", "state": "KNOWN",
+        "source_identity_sha256": digest(f"synthetic-instance|{database}"),
+        "instance_identity_sha256": digest("synthetic-instance"),
+        "database_name": database, "database_collation": "Latin1_General_100_CI_AS",
+        "identifier_case_mode": "CASE_INSENSITIVE", "provenance": "synthetic-test",
+        "principal_evidence": {"principal_identity_sha256": digest("synthetic-reader")},
+        "coverage_evidence": {"state": "CAPABILITY_OBSERVED", "permissions": {"view_definition": "GRANTED", "database_select": "GRANTED"}, "fingerprint_sha256": digest("synthetic-reader")},
+    }
+    summary = {"run_id": run_id, "database": database, "server_alias": "[SANITIZED]", "timestamp_utc": f"2026-01-{int(run_id):02d}T00:00:00Z", "mode": mode, "status": "COMPLETED", "tool_version": "0.3.0", "sql_server_version": "16", "sample_rows": 0, "exact_row_counts": False, "completed_stage_count": 20, "warning_error_count": 0, "source_identity": source_identity}
     lifecycle = {
         "schema_version": "run-lifecycle-v1", "run_kind": "full-discovery",
         "intended_operation": "full-discovery", "terminal_state": "COMPLETE",
@@ -45,6 +56,29 @@ def write_run(output: Path, run_id: str, database: str = "School", mode: str = "
     sql = root / "09_Stored_Procedures" / "definition.sql"
     sql.parent.mkdir()
     sql.write_text("\n".join(f"SELECT {index};" for index in range(120)), encoding="utf-8")
+    catalogue = root / "09_Stored_Procedures" / "STORED_PROCEDURE_CATALOGUE.csv"
+    procedure = {
+        "schema_name": "dbo", "object_name": "DefinitionProbe",
+        **static_definition({"definition": f"SELECT N'run-{run_id}'"}),
+    }
+    with catalogue.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(procedure))
+        writer.writeheader()
+        writer.writerow(procedure)
+    manifest_path = metadata / "manifest.json"
+    checksum_path = metadata / "checksums.sha256"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"] = sorted({
+        path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()
+    } | {checksum_path.relative_to(root).as_posix()})
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    checksum_path.write_text(
+        "\n".join(
+            f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(root).as_posix()}"
+            for path in sorted(path for path in root.rglob("*") if path.is_file() and path != checksum_path)
+        ) + "\n",
+        encoding="utf-8",
+    )
     return root
 
 
@@ -128,6 +162,7 @@ class WebAppTests(unittest.TestCase):
             self.assertFalse((base / "git_export").exists())
             response = app.test_client().get("/")
             self.assertEqual(response.status_code, 200)
+            self.assertIn(b"MSSQL Documenter 0.3.3 candidate", response.data)
             for label in (b"Dry Run", b"Test Connection", b"Metadata + Logic", b"Safe Profile", b"Full Read-Only", b"Regenerate Reports", b"Create Git export", b"Job ID", b"Elapsed"):
                 self.assertIn(label, response.data)
             self.assertNotIn(b"Generate Reports", response.data)
@@ -163,7 +198,7 @@ class WebAppTests(unittest.TestCase):
                 with self.subTest(route=route):
                     self.assertEqual(client.get(route).status_code, 200)
             help_page = client.get("/help")
-            for label in (b"What this project does", b"Why the steps are gradual", b"Output evidence", b"Safety model", b"Troubleshooting", b"Evidence labels"):
+            for label in (b"v3.1.3 / package 0.3.3", b"What this project does", b"Why the steps are gradual", b"Output evidence", b"Safety model", b"Troubleshooting", b"Evidence labels"):
                 self.assertIn(label, help_page.data)
             self.assertIn(b"How can I verify what a mode really did?", help_page.data)
             self.assertIn(b"Metadata modes prohibit table/view data scans", help_page.data)
@@ -171,7 +206,7 @@ class WebAppTests(unittest.TestCase):
             for label in (b"Use these steps in order", b"What do these settings mean?", b"Action explanations", b"When is a run ready to export?", b"Open the full help guide"):
                 self.assertIn(label, dashboard.data)
             comparison_page = client.get("/compare")
-            for label in (b"Run A", b"Run B", b"Run C", b"Changed only", b"Object type", b"Schema", b"Severity", b"Database", b"Warnings/errors only", b"Run A</th>", b"A ", b"Numeric values/deltas", b"Definition comparisons"):
+            for label in (b"Run A", b"Run B", b"Run C", b"Changed only", b"Only in source A", b"Observed only on B", b"Object type", b"Schema", b"Severity", b"Database", b"Warnings/errors only", b"Run A</th>", b"A ", b"Pair evidence", b"Field evidence", b"Diagnostic fields", b"Numeric values/deltas", b"Definition comparisons"):
                 self.assertIn(label, comparison_page.data)
             self.assertIn(b'id="compare-pager"', comparison_page.data)
             self.assertIn(b'class="sidebar"', comparison_page.data)
@@ -315,6 +350,30 @@ class WebAppTests(unittest.TestCase):
             dashboard = client.get("/")
             self.assertIn(b"<strong>2</strong><span>recent indexed runs</span>", dashboard.data)
 
+    def test_production_web_comparison_uses_isolated_worker_without_implicit_export(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            write_run(base / "output", "1")
+            write_run(base / "output", "2")
+            app = self.make_app(base)
+            app.testing = False
+            client = app.test_client()
+            token = self.csrf(client)
+            refs = [item["ref"] for item in client.get("/api/runs").get_json()["runs"]]
+            response = client.post(
+                "/api/compare",
+                json={"runs": refs, "export": False},
+                headers={"X-CSRF-Token": token, "Origin": "http://localhost"},
+            )
+            self.assertEqual(response.status_code, 200)
+            payload = response.get_json()
+            self.assertIsNone(payload["exports"])
+            self.assertEqual(
+                client.get(f"/api/compare/{payload['id']}?category=tables").get_json()["total"],
+                2,
+            )
+            self.assertFalse((base / "output" / "comparisons").exists())
+
     def test_report_regeneration_is_run_selected_offline_and_source_preserving(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -360,6 +419,9 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             payload = response.get_json()
             self.assertIn("category_metadata", payload)
+            self.assertEqual(payload["source_identity_schema"], "comparison-source-identity-v1")
+            self.assertEqual(payload["definition_fingerprint_schema"], "sql-definition-exact-v1")
+            self.assertIn("A_TO_B", payload["pair_contexts"])
             self.assertIn("availability_evidence", payload["category_metadata"]["tables"])
             self.assertIsInstance(payload["category_metadata"]["tables"]["availability"]["A"], bool)
             self.assertIn("does not infer cause", payload["semantic_note"])
@@ -372,18 +434,87 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(client.get(f"/api/compare/{comparison_id}?category=tables&schema=missing").get_json()["total"], 0)
             added = client.get(f"/api/compare/{comparison_id}?category=tables&status=ADDED").get_json()
             changed = client.get(f"/api/compare/{comparison_id}?category=tables&status=CHANGED_ONLY").get_json()
-            self.assertNotIn("timeline", {row["identity"].get("object_name") for row in added["rows"]})
-            self.assertIn("timeline", {row["identity"].get("object_name") for row in changed["rows"]})
-            uncertain = client.get(f"/api/compare/{comparison_id}?category=tables&status=NOT_COMPARABLE").get_json()
-            self.assertIn("timeline", {row["identity"].get("object_name") for row in uncertain["rows"]})
+            self.assertNotIn("Timeline", {row["identity"].get("object_name") for row in added["rows"]})
+            self.assertIn("Timeline", {row["identity"].get("object_name") for row in changed["rows"]})
+            uncertain = client.get(f"/api/compare/{comparison_id}?category=tables&status=PRESENT_ONLY_ON_B_OBSERVED").get_json()
+            self.assertIn("Timeline", {row["identity"].get("object_name") for row in uncertain["rows"]})
             for filtered in (added, changed, uncertain):
                 self.assertEqual(filtered["summary"]["scope"], "CATEGORY_FILTERED_ROWS")
                 self.assertEqual(filtered["summary"]["row_count"], filtered["total"])
                 self.assertEqual(filtered["total"], sum(filtered["summary"]["primary_status_counts"].values()))
+            definition_changed = client.get(f"/api/compare/{comparison_id}?category=procedures&status=CHANGED_ONLY").get_json()
+            self.assertEqual(definition_changed["total"], 1)
+            self.assertEqual(definition_changed["rows"][0]["status"], "CHANGED_BOTH")
+            self.assertEqual(
+                definition_changed["rows"][0]["definition_evidence"]["A"]["scheme"],
+                "sql-definition-exact-v1",
+            )
+            self.assertEqual(definition_changed["summary"]["row_count"], definition_changed["total"])
             self.assertEqual(client.get(f"/api/compare/{comparison_id}?category=tables&database=Other").get_json()["total"], 0)
             exported = client.post("/api/compare", json={"runs": refs, "export": True}, headers=headers).get_json()["exports"]
             self.assertEqual(set(exported), {"html", "csv", "json"})
             self.assertTrue(all(Path(path).is_file() for path in exported.values()))
+
+    def test_partial_field_status_is_filterable_and_summary_reconciles(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            app = self.make_app(Path(directory))
+            row = {
+                "identity": {"schema_name": "dbo", "object_name": "T", "column_name": "C"},
+                "status": "CHANGED_PARTIAL",
+                "intervals": {"A_TO_B": "CHANGED_PARTIAL"},
+                "timeline_events": [],
+                "runs": {"A": {"null_percent": "0"}, "B": {"null_percent": "50"}},
+                "field_comparisons": {
+                    "A_TO_B": {
+                        "null_percent": {"status": "CHANGED", "comparable": True},
+                        "minimum_value": {"status": "NOT_COMPARABLE", "comparable": False},
+                    }
+                },
+                "diagnostics": {"A": {"profile_status": "PROFILED"}, "B": {"profile_status": "ERROR_RECORDED"}},
+                "diagnostic_changes": {"A_TO_B": {"profile_status": {"left": "PROFILED", "right": "ERROR_RECORDED"}}},
+            }
+            app.extensions["documenter_comparisons"]["partial"] = {
+                "categories": {"column_profiles": {"rows": [row], "summary": {}}},
+                "summary": {},
+            }
+            client = app.test_client()
+            for query in ("status=CHANGED_ONLY", "issues=true"):
+                payload = client.get(f"/api/compare/partial?category=column_profiles&{query}&page=1&per_page=1").get_json()
+                self.assertEqual(payload["total"], 1)
+                self.assertEqual(payload["rows"][0]["status"], "CHANGED_PARTIAL")
+                self.assertEqual(payload["summary"]["row_count"], 1)
+                self.assertEqual(sum(payload["summary"]["primary_status_counts"].values()), 1)
+
+    def test_cross_source_presence_status_filters_and_pagination_reconcile(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            app = self.make_app(Path(directory))
+            rows = [
+                {
+                    "identity": {"schema_name": "dbo", "object_name": "OnlyA"},
+                    "status": "ONLY_IN_A", "intervals": {"A_TO_B": "ONLY_IN_A"},
+                    "timeline_events": [], "runs": {"A": {"type": "U"}, "B": None},
+                    "pair_context": {"A_TO_B": {"intent": "CROSS_SOURCE_STRUCTURAL"}},
+                    "pair_availability": {"A_TO_B": {"status": "ONLY_IN_A", "absence_status": "PROVEN"}},
+                },
+                {
+                    "identity": {"schema_name": "dbo", "object_name": "ObservedB"},
+                    "status": "PRESENT_ONLY_ON_B_OBSERVED",
+                    "intervals": {"A_TO_B": "PRESENT_ONLY_ON_B_OBSERVED"},
+                    "timeline_events": [], "runs": {"A": None, "B": {"type": "U"}},
+                    "pair_context": {"A_TO_B": {"intent": "UNCERTAIN_SOURCE"}},
+                    "pair_availability": {"A_TO_B": {"status": "PRESENT_ONLY_ON_B_OBSERVED", "absence_status": "UNKNOWN"}},
+                },
+            ]
+            app.extensions["documenter_comparisons"]["cross"] = {
+                "categories": {"tables": {"rows": rows, "summary": {}}}, "summary": {},
+            }
+            client = app.test_client()
+            for requested, expected in (("ONLY_IN_A", "OnlyA"), ("PRESENT_ONLY_ON_B_OBSERVED", "ObservedB")):
+                payload = client.get(f"/api/compare/cross?category=tables&status={requested}&page=1&per_page=1").get_json()
+                self.assertEqual(payload["total"], 1)
+                self.assertEqual(payload["rows"][0]["identity"]["object_name"], expected)
+                self.assertEqual(payload["summary"]["row_count"], 1)
+                self.assertEqual(sum(payload["summary"]["primary_status_counts"].values()), 1)
 
 
 if __name__ == "__main__":

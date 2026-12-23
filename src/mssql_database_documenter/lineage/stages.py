@@ -11,6 +11,7 @@ from ..redaction import redact_text
 from ..runtime import write_csv as _csv, write_markdown as _md
 from .agent import SQL_AGENT_PIPELINE_HEADERS, SQL_AGENT_REFERENCE_HEADERS, analyze_agent_steps
 from .static_sql import (
+    DEFINITION_FINGERPRINT_COLUMNS,
     definition_references as _definition_references,
     sanitized_external_server as _sanitized_external_server,
     static_column_references as _static_column_references,
@@ -207,6 +208,13 @@ class LineageStagesMixin:
     @staticmethod
     def _programmable_headers(name: str) -> tuple[str, ...]:
         common = ("server_name", "database_name", "schema_name", "object_name", "object_id")
+        if name in {"views", "procedures", "functions"}:
+            return common + DEFINITION_FINGERPRINT_COLUMNS
+        if name == "triggers":
+            return (
+                "server_name", "database_name", "parent_schema_name",
+                "parent_object_name", "object_name", "object_id",
+            ) + DEFINITION_FINGERPRINT_COLUMNS
         if name == "dependencies":
             return ("source_server", "source_database", "source_schema", "source_object", "source_type", "source_column_id", "target_server", "target_database", "target_schema", "target_object", "target_column", "is_schema_bound_reference", "is_caller_dependent", "is_ambiguous", "referenced_id")
         if name == "parameters":

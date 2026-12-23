@@ -1,3 +1,4 @@
+import csv
 import json
 from pathlib import Path
 import tempfile
@@ -9,6 +10,7 @@ from mssql_database_documenter.config import Settings
 from mssql_database_documenter.fullrun import DiscoveryCancelled, SequentialRun, _classification, _definition_references, _is_access_limitation, _known_row_estimate, _mask, _qid, _static_column_references, _type_family, _within_safety_threshold, run_all
 from mssql_database_documenter.programmable_queries import PROGRAMMABLE_QUERIES, SQL_AGENT_QUERY
 from mssql_database_documenter.profiling.sensitivity import classify_sensitivity
+from mssql_database_documenter.comparison.availability import COLUMN_PROFILE_REQUIRED_HEADERS, build_availability_document
 from mssql_database_documenter.queries import METADATA_QUERIES, QUERIES, SECURITY_METADATA_QUERIES
 from mssql_database_documenter.safety import validate_read_only_sql
 
@@ -78,7 +80,8 @@ class FullRunTests(unittest.TestCase):
                 "table_sizes": [{"schema_name": "dbo", "object_name": "Person", "row_count": 1}],
                 "extended_properties": [],
                 "tables": [{"schema_name": "dbo", "object_name": "Person", "object_id": 1}],
-                "dependencies": [], "synonyms": [], "external_tables": [],
+                "views": [], "functions": [], "dependencies": [],
+                "synonyms": [], "external_tables": [],
                 "security_predicates": [],
             }
             run.fetch_dynamic = MagicMock(return_value=[{"total_rows": 1, "non_null_count": 1, "distinct_count": None, "minimum_value": "person@example.test", "maximum_value": "person@example.test", "empty_string_count": 0, "whitespace_string_count": 0, "minimum_length": 19, "maximum_length": 19}])
@@ -88,6 +91,39 @@ class FullRunTests(unittest.TestCase):
             self.assertRegex(row["minimum_value"], r"^\[MASKED:[0-9a-f]{16}\]$")
             self.assertRegex(row["maximum_value"], r"^\[MASKED:[0-9a-f]{16}\]$")
             self.assertNotIn("person@example.test", (run.artifact("COLUMN_PROFILE.csv")).read_text(encoding="utf-8-sig"))
+
+    def test_empty_column_profile_uses_full_stable_producer_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run = SequentialRun(
+                Settings(
+                    server="sql01", databases=("School",),
+                    output_root=Path(directory) / "output",
+                    discovery_mode="safe-profile",
+                ),
+                "School",
+            )
+            run.data = {"columns": [], "table_sizes": [], "extended_properties": []}
+
+            run.prompt07_profile()
+
+            with run.artifact("COLUMN_PROFILE.csv").open(encoding="utf-8-sig", newline="") as handle:
+                reader = csv.DictReader(handle)
+                self.assertEqual(list(reader), [])
+                self.assertTrue(set(COLUMN_PROFILE_REQUIRED_HEADERS).issubset(reader.fieldnames or ()))
+            catalogue = run.root / "05_Columns" / "COLUMN_CATALOGUE.csv"
+            catalogue.parent.mkdir(parents=True, exist_ok=True)
+            catalogue.write_text("schema_name,object_name,column_name,object_type\n", encoding="utf-8")
+            contract = build_availability_document(
+                run.root,
+                [{"stage": "column_profile", "status": "PASS"}],
+                run_status="COMPLETED",
+                visibility_scope="scope:synthetic",
+                mode_context={
+                    "mode": "safe-profile", "profile_row_threshold": 1000,
+                    "low_cardinality_limit": 0,
+                },
+            )
+            self.assertEqual(contract["categories"]["column_profiles"]["state"], "AVAILABLE_COMPLETE")
 
     def test_final_sample_classification_remasks_earlier_profile_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -156,6 +192,7 @@ class FullRunTests(unittest.TestCase):
         query = next(item for item in PROGRAMMABLE_QUERIES if item.name == "dependencies")
         self.assertNotIn("referenced_minor_name", query.sql)
         self.assertIn("sys.columns", query.sql)
+        self.assertIn("target_column_id", query.sql)
 
     def test_static_reference_analysis_separates_reads_writes_and_calls(self) -> None:
         row = {"definition_sanitized": "SELECT * FROM dbo.Source; INSERT INTO audit.Target(id) SELECT id FROM dbo.Source; EXEC dbo.NextStep"}
@@ -232,6 +269,78 @@ class FullRunTests(unittest.TestCase):
             self.assertEqual(view["state"], "SKIPPED_BY_MODE")
             self.assertFalse(view["absence_supported"])
             self.assertEqual(view["provenance"], "manifest-stage")
+
+    def test_snapshot_persists_safe_separated_source_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run = SequentialRun(
+                Settings(server="private-host", databases=("School",), output_root=Path(directory) / "output"),
+                "School",
+            )
+            run.root.mkdir(parents=True, exist_ok=True)
+            run.status = [
+                {"prompt": "03", "stage": "connection", "status": "PASS"},
+                {"prompt": "04", "stage": "metadata", "status": "PASS"},
+            ]
+            run.data["connection_capabilities"] = [
+                {
+                    "query": "connection_identity",
+                    "rows": [{
+                        "server_name": "[SANITIZED]", "database_name": "School", "login_name": "[REDACTED]",
+                        "principal_identity_sha256": "1" * 64,
+                        "server_instance_identity_sha256": "2" * 64,
+                        "database_source_identity_sha256": "3" * 64,
+                        "has_view_definition": 1, "has_database_select": 1,
+                    }],
+                },
+                {"query": "database_capabilities", "rows": [{"collation_name": "Latin1_General_100_CI_AS"}]},
+                {"query": "server_capabilities", "rows": [{"product_version": "16.0"}]},
+            ]
+            run._ensure_contract_files()
+            run._snapshot_integrity()
+
+            summary = json.loads((run.root / "00_Run_Metadata" / "run_summary.json").read_text(encoding="utf-8"))
+            identity = summary["source_identity"]
+            self.assertEqual(identity["schema_version"], "comparison-source-identity-v1")
+            self.assertEqual(identity["state"], "KNOWN")
+            self.assertEqual(identity["source_identity_sha256"], "3" * 64)
+            self.assertEqual(identity["principal_evidence"]["principal_identity_sha256"], "1" * 64)
+            serialized = json.dumps(identity)
+            self.assertNotIn("private-host", serialized)
+            self.assertNotIn("REDACTED", serialized)
+            availability = json.loads((run.root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").read_text(encoding="utf-8"))
+            self.assertEqual(availability["source_identity"], identity)
+
+    def test_connection_identity_producer_redacts_raw_server_and_login(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run = SequentialRun(
+                Settings(
+                    server="private-host", databases=("School",),
+                    trusted_connection=False, username="private-user", password="private-secret",
+                    output_root=Path(directory) / "output",
+                ),
+                "School",
+            )
+
+            def fetch(query, **_kwargs):
+                if query.name == "connection_identity":
+                    return [{
+                        "server_name": "private-host", "database_name": "School",
+                        "login_name": "private-user", "principal_identity_sha256": "1" * 64,
+                        "server_instance_identity_sha256": "2" * 64,
+                        "database_source_identity_sha256": "3" * 64,
+                        "has_view_definition": 1, "has_database_select": 1,
+                    }]
+                return [{}]
+
+            run.fetch = MagicMock(side_effect=fetch)
+            run.prompt03_connection()
+
+            persisted = (run.root / "02_Server_Database" / "CONNECTION_CAPABILITIES.json").read_text(encoding="utf-8")
+            for secret in ("private-host", "private-user", "private-secret"):
+                self.assertNotIn(secret, persisted)
+            self.assertIn("[SANITIZED]", persisted)
+            self.assertIn("[REDACTED]", persisted)
+            self.assertIn("database_source_identity_sha256", persisted)
 
     def test_multi_database_runner_is_strictly_sequential_in_configured_order(self) -> None:
         settings = Settings(server="sql01", databases=("First", "Second"))

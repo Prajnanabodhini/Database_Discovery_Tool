@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -8,13 +9,17 @@ from mssql_database_documenter.comparison import (
     _read_rows,
     compare_rows,
     compare_run_paths,
+    compare_run_paths_isolated,
     export_comparison,
     load_run,
     row_matches_status,
     write_database_comparison,
 )
 from mssql_database_documenter.web.renderers import render_file
-from mssql_database_documenter.comparison.availability import build_availability_document
+from mssql_database_documenter.lineage.static_sql import static_definition
+from mssql_database_documenter.comparison.availability import (
+    COLUMN_PROFILE_REQUIRED_HEADERS, SCHEMA_VERSION, build_availability_document,
+)
 
 
 def write_csv(root: Path, relative: str, rows: list[dict[str, object]], headers: list[str] | None = None) -> None:
@@ -27,7 +32,29 @@ def write_csv(root: Path, relative: str, rows: list[dict[str, object]], headers:
         writer.writerows(rows)
 
 
-def write_run(base: Path, run_id: str, database: str, mode: str = "metadata+logic") -> Path:
+def synthetic_source_identity(database: str, *, source_token: str | None = None, instance_token: str = "synthetic-instance", coverage_token: str = "synthetic-reader") -> dict[str, object]:
+    source_material = source_token or f"{instance_token}|{database}"
+    digest = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return {
+        "schema_version": "comparison-source-identity-v1", "state": "KNOWN",
+        "source_identity_sha256": digest(source_material),
+        "instance_identity_sha256": digest(instance_token),
+        "database_name": database, "database_collation": "Latin1_General_100_CI_AS",
+        "identifier_case_mode": "CASE_INSENSITIVE", "provenance": "synthetic-test",
+        "principal_evidence": {"principal_identity_sha256": digest(coverage_token), "interpretation": "Synthetic."},
+        "coverage_evidence": {
+            "state": "CAPABILITY_OBSERVED",
+            "permissions": {"view_definition": "GRANTED", "database_select": "GRANTED"},
+            "fingerprint_sha256": digest(coverage_token), "interpretation": "Synthetic.",
+        },
+    }
+
+
+def write_run(
+    base: Path, run_id: str, database: str, mode: str = "metadata+logic", *,
+    source_token: str | None = None, instance_token: str = "synthetic-instance",
+    coverage_token: str = "synthetic-reader",
+) -> Path:
     root = base / database / f"run_{run_id}"
     metadata = root / "00_Run_Metadata"
     metadata.mkdir(parents=True)
@@ -44,6 +71,10 @@ def write_run(base: Path, run_id: str, database: str, mode: str = "metadata+logi
         "exact_row_counts": False,
         "completed_stage_count": 20,
         "warning_error_count": 0,
+        "source_identity": synthetic_source_identity(
+            database, source_token=source_token,
+            instance_token=instance_token, coverage_token=coverage_token,
+        ),
     }
     (metadata / "run_summary.json").write_text(json.dumps(summary), encoding="utf-8")
     (metadata / "manifest.json").write_text(
@@ -53,7 +84,76 @@ def write_run(base: Path, run_id: str, database: str, mode: str = "metadata+logi
     return root
 
 
+def write_profile_contract(root: Path, rows: list[dict[str, object]]) -> None:
+    completed_rows = []
+    for source in rows:
+        row = {header: "" for header in COLUMN_PROFILE_REQUIRED_HEADERS}
+        row.update({
+            "data_type": "int", "estimated_table_rows": "3", "total_rows": "3",
+            "non_null_count": "3", "null_count": "0", "null_percent": "0",
+            "distinct_count": "3", "distinct_percent": "100",
+            "profile_status": "PROFILED", "extrema_status": "AVAILABLE",
+            "extrema_semantics": "NATIVE_SQL_ORDER",
+            "extrema_semantics_version": "native-sql-v1",
+            "extrema_base_type": "int", "extrema_serialization": "EXACT_INTEGER_TEXT",
+            "extrema_reason": "Synthetic native profile.",
+        })
+        row.update(source)
+        completed_rows.append(row)
+    write_csv(
+        root, "13_Data_Profiling/COLUMN_PROFILE.csv", completed_rows,
+        list(COLUMN_PROFILE_REQUIRED_HEADERS),
+    )
+    write_csv(
+        root, "13_Data_Profiling/LOW_CARDINALITY_VALUES.csv", [],
+        ["schema_name", "object_name", "column_name", "value", "value_count", "total_rows"],
+    )
+    write_csv(
+        root, "05_Columns/COLUMN_CATALOGUE.csv",
+        [{
+            "schema_name": row["schema_name"], "object_name": row["object_name"],
+            "column_name": row["column_name"], "object_type": "USER_TABLE",
+        } for row in completed_rows],
+        ["schema_name", "object_name", "column_name", "object_type"],
+    )
+    manifest_path = root / "00_Run_Metadata" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["stages"] = [{"prompt": "07", "stage": "column_profile", "status": "PASS"}]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    summary_path = root / "00_Run_Metadata" / "run_summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["mode"] = "safe-profile"
+    summary["profile_settings"] = {"profile_row_threshold": 1000, "low_cardinality_limit": 0}
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    document = build_availability_document(
+        root, manifest["stages"], run_status="COMPLETED",
+        visibility_scope="scope:test",
+        mode_context={"mode": "safe-profile", "profile_row_threshold": 1000, "low_cardinality_limit": 0},
+        source_identity=summary["source_identity"],
+    )
+    (root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").write_text(
+        json.dumps(document), encoding="utf-8",
+    )
+
+
 class ComparisonTests(unittest.TestCase):
+    def test_isolated_worker_matches_direct_result_and_exports(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            first = write_run(base, "1", "SchoolA", source_token="school-a")
+            second = write_run(base, "2", "SchoolB", source_token="school-b")
+            write_csv(first, "04_Tables/TABLE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "Shared", "temporal_type_desc": "NON_TEMPORAL_TABLE", "is_memory_optimized": "0", "inferred_category": "CORE"}])
+            write_csv(second, "04_Tables/TABLE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "Shared", "temporal_type_desc": "NON_TEMPORAL_TABLE", "is_memory_optimized": "0", "inferred_category": "LOOKUP"}])
+            snapshots = [load_run(first), load_run(second)]
+            direct = compare_run_paths(snapshots)
+            isolated, exports = compare_run_paths_isolated(
+                snapshots, export_root=base / "exports", timeout_seconds=60,
+            )
+            self.assertEqual(isolated["summary"], direct["summary"])
+            self.assertEqual(isolated["categories"]["tables"]["rows"], direct["categories"]["tables"]["rows"])
+            self.assertEqual(set(exports or {}), {"json", "csv", "html"})
+            self.assertTrue(all(path.is_file() for path in (exports or {}).values()))
+
     def test_compare_rows_reports_unchanged_changed_and_added(self) -> None:
         rows = compare_rows(
             {
@@ -74,6 +174,7 @@ class ComparisonTests(unittest.TestCase):
             common = {
                 "target_object_id": "3", "target_schema": "dbo",
                 "target_object": "Student", "policy_object_id": "8",
+                "policy_schema": "security", "policy_name": "StudentFilterPolicy",
                 "predicate_id": "2", "predicate_type": "FILTER",
                 "operation_desc": "ALL",
             }
@@ -92,7 +193,7 @@ class ComparisonTests(unittest.TestCase):
             for root in (first, second):
                 (root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").write_text(
                     json.dumps({
-                        "schema_version": "comparison-evidence-availability-v1",
+                        "schema_version": SCHEMA_VERSION,
                         "categories": {
                             "row_level_security_read_safety": availability,
                         },
@@ -109,8 +210,9 @@ class ComparisonTests(unittest.TestCase):
             row = category["rows"][0]
             self.assertEqual(row["status"], "CHANGED")
             self.assertEqual(row["identity"], {
-                "target_object_id": "3", "policy_object_id": "8",
-                "predicate_id": "2",
+                "target_schema": "dbo", "target_object": "Student",
+                "policy_schema": "security", "policy_name": "StudentFilterPolicy",
+                "predicate_type": "FILTER", "operation_desc": "ALL",
             })
             self.assertEqual(row["runs"]["A"]["is_enabled"], "0")
             self.assertEqual(row["runs"]["B"]["is_enabled"], "1")
@@ -169,15 +271,16 @@ class ComparisonTests(unittest.TestCase):
             ("schema", "name"),
             ("v",),
         )
-        self.assertEqual(len(normalized), 1)
-        self.assertEqual(normalized[0]["status"], "UNCHANGED")
+        self.assertEqual(len(normalized), 2)
+        self.assertEqual({row["status"] for row in normalized}, {"IDENTITY_MAPPING_AMBIGUOUS"})
+        self.assertTrue(all(row["identity_mapping"]["state"] == "AMBIGUOUS_CASE_OR_COLLATION" for row in normalized))
         unavailable = compare_rows(
             {"A": [{"name": "T", "v": "1"}], "B": []},
             ("name",),
             ("v",),
             availability={"A": True, "B": False},
         )
-        self.assertEqual(unavailable[0]["status"], "NOT_COMPARABLE")
+        self.assertEqual(unavailable[0]["status"], "PRESENT_ONLY_ON_A_OBSERVED")
 
     def test_manifested_runs_compare_and_export_without_merging_data(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -192,6 +295,8 @@ class ComparisonTests(unittest.TestCase):
             self.assertTrue((base / "comparison" / "DATABASE_COMPARISON.csv").is_file())
             parsed = json.loads((base / "comparison" / "DATABASE_COMPARISON.json").read_text(encoding="utf-8"))
             self.assertEqual(set(parsed["runs"]), {"A", "B"})
+            self.assertEqual(parsed["categories"]["columns"]["rows"][0]["status"], "CHANGED")
+            self.assertEqual(parsed["pair_contexts"]["A_TO_B"]["intent"], "CROSS_SOURCE_STRUCTURAL")
             self.assertIn("Mixed databases", " ".join(payload["warnings"]))
 
     def test_procedure_hash_change_and_mixed_mode_warning(self) -> None:
@@ -199,8 +304,8 @@ class ComparisonTests(unittest.TestCase):
             base = Path(directory)
             first = write_run(base, "1", "School", "metadata+logic")
             second = write_run(base, "2", "School", "full-readonly")
-            write_csv(first, "09_Stored_Procedures/STORED_PROCEDURE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "p", "definition_sha256": "old", "definition_sanitized": "SELECT 1"}])
-            write_csv(second, "09_Stored_Procedures/STORED_PROCEDURE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "p", "definition_sha256": "new", "definition_sanitized": "SELECT 2"}])
+            write_csv(first, "09_Stored_Procedures/STORED_PROCEDURE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "p", **static_definition({"definition": "SELECT 1"})}])
+            write_csv(second, "09_Stored_Procedures/STORED_PROCEDURE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "p", **static_definition({"definition": "SELECT 2"})}])
             metrics_a = first / "02_Server_Database" / "DATABASE_SUMMARY_METRICS.json"
             metrics_b = second / "02_Server_Database" / "DATABASE_SUMMARY_METRICS.json"
             metrics_a.parent.mkdir(parents=True); metrics_b.parent.mkdir(parents=True)
@@ -293,7 +398,7 @@ class ComparisonTests(unittest.TestCase):
                 ("3", 100, "SELECT 1"),
             ):
                 run = write_run(base / "runs", run_id, "School")
-                write_csv(run, "09_Stored_Procedures/STORED_PROCEDURE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "LoadStudents", "definition_sha256": str(count), "definition_sanitized": definition}])
+                write_csv(run, "09_Stored_Procedures/STORED_PROCEDURE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "LoadStudents", **static_definition({"definition": definition})}])
                 metrics = run / "02_Server_Database" / "DATABASE_SUMMARY_METRICS.json"
                 metrics.parent.mkdir(parents=True, exist_ok=True)
                 metrics.write_text(json.dumps({"student_count": count}), encoding="utf-8")
@@ -307,7 +412,8 @@ class ComparisonTests(unittest.TestCase):
                 csv_rows = list(csv.DictReader(handle))
 
             self.assertNotIn("<script", source.casefold())
-            self.assertEqual(exported_json["schema_version"], 5)
+            self.assertEqual(exported_json["schema_version"], 7)
+            self.assertEqual(exported_json["definition_fingerprint_schema"], "sql-definition-exact-v1")
             self.assertIn("category_availability", csv_rows[0])
             self.assertIn("Availability evidence", source)
             self.assertTrue(any("REVERTED_TO_A" in row["timeline_events"] for row in csv_rows))
@@ -322,7 +428,7 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(rendered["kind"], "html")
             self.assertTrue(rendered["trusted"])
             self.assertIn("Run comparison export", rendered["html"])
-            self.assertIn("loadstudents", rendered["html"])
+            self.assertIn("LoadStudents", rendered["html"])
             self.assertIn("REVERTED_TO_A", rendered["html"])
             self.assertIn("-SELECT 1", rendered["html"])
 
@@ -339,7 +445,7 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual(view["availability_evidence"]["A"]["state"], "UNKNOWN_LEGACY")
             self.assertEqual(view["availability_evidence"]["B"]["state"], "AVAILABLE_PARTIAL")
             self.assertEqual(view["availability"], {"A": True, "B": True})
-            self.assertEqual(view["rows"][0]["status"], "NOT_COMPARABLE")
+            self.assertEqual(view["rows"][0]["status"], "PRESENT_ONLY_ON_B_OBSERVED")
             self.assertFalse(view["rows"][0]["pair_availability"]["A_TO_B"]["comparable"])
 
     def test_persisted_complete_empty_category_supports_genuine_added(self) -> None:
@@ -352,7 +458,7 @@ class ComparisonTests(unittest.TestCase):
             complete_empty = {"state": "AVAILABLE_COMPLETE", "reason": "metadata stage passed", "provenance": "test", "artifact_present": True, "absence_supported": True, "observed_supported": True, "visibility_scope": "scope:test"}
             complete_rows = {**complete_empty, "reason": "metadata stage passed with one row"}
             for root, entry in ((first, complete_empty), (second, complete_rows)):
-                (root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").write_text(json.dumps({"schema_version": "comparison-evidence-availability-v1", "categories": {"tables": entry}}), encoding="utf-8")
+                (root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").write_text(json.dumps({"schema_version": SCHEMA_VERSION, "categories": {"tables": entry}}), encoding="utf-8")
 
             result = compare_run_paths([load_run(first), load_run(second)])
             self.assertEqual(result["categories"]["tables"]["rows"][0]["status"], "ADDED")
@@ -372,8 +478,8 @@ class ComparisonTests(unittest.TestCase):
             },
         )
         row = rows[0]
-        self.assertEqual(row["intervals"]["A_TO_B"], "NOT_COMPARABLE")
-        self.assertEqual(row["intervals"]["B_TO_C"], "NOT_COMPARABLE")
+        self.assertEqual(row["intervals"]["A_TO_B"], "PRESENT_ONLY_ON_A_OBSERVED")
+        self.assertEqual(row["intervals"]["B_TO_C"], "PRESENT_ONLY_ON_B_OBSERVED")
         self.assertEqual(row["intervals"]["A_TO_C"], "CHANGED")
         self.assertEqual(row["status"], "NOT_COMPARABLE")
         self.assertEqual(row["timeline_events"], [])
@@ -385,7 +491,7 @@ class ComparisonTests(unittest.TestCase):
             root = Path(directory)
             write_csv(root, "03_Schemas/SCHEMA_CATALOGUE.csv", [], ["schema_name", "owner_name"])
             complete = build_availability_document(root, [{"stage": "metadata", "status": "PASS"}], run_status="COMPLETED", visibility_scope="scope:test")
-            self.assertEqual(complete["schema_version"], "comparison-evidence-availability-v1")
+            self.assertEqual(complete["schema_version"], SCHEMA_VERSION)
             self.assertEqual(complete["categories"]["schemas"]["state"], "AVAILABLE_COMPLETE")
             self.assertTrue(complete["categories"]["schemas"]["absence_supported"])
 
@@ -404,7 +510,7 @@ class ComparisonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = write_run(Path(directory), "1", "School")
             entry = {"state": "AVAILABLE_COMPLETE", "reason": "claimed complete", "provenance": "test", "artifact_present": True, "absence_supported": True, "observed_supported": True, "visibility_scope": "scope:test"}
-            (root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").write_text(json.dumps({"schema_version": "comparison-evidence-availability-v1", "categories": {"tables": entry}}), encoding="utf-8")
+            (root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").write_text(json.dumps({"schema_version": SCHEMA_VERSION, "categories": {"tables": entry}}), encoding="utf-8")
             decision = load_run(root).evidence_availability("tables")
             self.assertEqual(decision.state, "FAILED")
             self.assertEqual(decision.provenance, "contract-integrity-check")
@@ -419,7 +525,7 @@ class ComparisonTests(unittest.TestCase):
                 "B": {**complete, "visibility_scope": "principal:b"},
             },
         )
-        self.assertEqual({row["status"] for row in rows}, {"NOT_COMPARABLE"})
+        self.assertEqual({row["status"] for row in rows}, {"CHANGED", "PRESENT_ONLY_ON_B_OBSERVED"})
 
     def test_legacy_lexical_extrema_are_not_compared_with_native_v1(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -435,7 +541,7 @@ class ComparisonTests(unittest.TestCase):
 
             result = compare_run_paths([load_run(legacy), load_run(native)])
             row = result["categories"]["column_profiles"]["rows"][0]
-            self.assertEqual(row["status"], "UNCHANGED")
+            self.assertEqual(row["status"], "NOT_COMPARABLE")
             self.assertEqual(row["runs"]["A"]["minimum_value"], "[NOT_COMPARABLE_LEGACY_EXTREMA]")
             self.assertEqual(row["runs"]["B"]["maximum_value"], "[NOT_COMPARABLE_LEGACY_EXTREMA]")
             self.assertIn("legacy lexical/unknown", " ".join(result["warnings"]))
@@ -450,8 +556,8 @@ class ComparisonTests(unittest.TestCase):
                 "null_percent": "0", "distinct_count": "3", "profile_status": "PROFILED",
                 "extrema_semantics_version": "native-sql-v1",
             }
-            write_csv(first, "13_Data_Profiling/COLUMN_PROFILE.csv", [{**common, "minimum_value": "2", "maximum_value": "100"}])
-            write_csv(second, "13_Data_Profiling/COLUMN_PROFILE.csv", [{**common, "minimum_value": "-2", "maximum_value": "100"}])
+            write_profile_contract(first, [{**common, "minimum_value": "2", "maximum_value": "100"}])
+            write_profile_contract(second, [{**common, "minimum_value": "-2", "maximum_value": "100"}])
             row = compare_run_paths([load_run(first), load_run(second)])["categories"]["column_profiles"]["rows"][0]
             self.assertEqual(row["status"], "CHANGED")
             self.assertEqual(row["runs"]["A"]["minimum_value"], "2")

@@ -18,12 +18,13 @@ def profile_data(row_count: int) -> dict[str, list[dict[str, object]]]:
         "columns": [{
             "schema_name": "dbo", "object_name": "Fact", "column_name": "Value",
             "data_type": "int", "object_type": "USER_TABLE", "is_computed": False,
-            "column_id": 1,
+            "object_id": 1, "column_id": 1, "is_hidden": False,
         }],
         "table_sizes": [{"schema_name": "dbo", "object_name": "Fact", "row_count": row_count}],
         "extended_properties": [],
         "tables": [{"schema_name": "dbo", "object_name": "Fact", "object_id": 1}],
-        "dependencies": [], "synonyms": [], "external_tables": [],
+        "views": [], "functions": [], "dependencies": [],
+        "synonyms": [], "external_tables": [],
         "security_predicates": [],
     }
 

@@ -1,0 +1,435 @@
+{
+  "pack_name": "SchoolERP_MSSQL_Documenter_v3_1_3_Remediation_Prompt_Pack",
+  "pack_version": "3.1.3",
+  "document_type": "remediation prompt specification (not executed)",
+  "repository": "Prajnanabodhini/Database_Discovery_Tool",
+  "baseline_commit": "f5cb2f43fc8611c5d5d426c5def15aaa93c46d8b",
+  "proposed_product_version": "v3.1.3",
+  "proposed_package_version": "0.3.3",
+  "proposed_branch": "v3.1.3-remediation",
+  "finding_count": 5,
+  "priorities": {
+    "P0": 0,
+    "P1": 2,
+    "P2": 3
+  },
+  "mandatory_acceptance_criteria": 156,
+  "acceptance_initial_status": "NOT RUN",
+  "numbered_prompt_count": 18,
+  "sequence": [
+    {
+      "number": "00",
+      "file": "00_START_HERE.md",
+      "acceptance_ids": []
+    },
+    {
+      "number": "01",
+      "file": "01_MASTER_REMEDIATION_PROMPT.md",
+      "acceptance_ids": [
+        "B01",
+        "B02",
+        "B03",
+        "B04",
+        "B05"
+      ]
+    },
+    {
+      "number": "02",
+      "file": "02_BASELINE_AND_RED_REPRODUCTION.md",
+      "acceptance_ids": [
+        "B06",
+        "B07",
+        "B08",
+        "B09",
+        "B10",
+        "B11",
+        "B12"
+      ]
+    },
+    {
+      "number": "03",
+      "file": "03_INDIRECT_COMPUTED_DEPENDENCY_AND_ROOT_SAFETY.md",
+      "acceptance_ids": [
+        "S01",
+        "S02",
+        "S03",
+        "S04",
+        "S05",
+        "S06",
+        "S07",
+        "S08",
+        "S09",
+        "S10",
+        "S11",
+        "S12"
+      ]
+    },
+    {
+      "number": "04",
+      "file": "04_TYPED_PROFILE_PUBLICATION_AND_SOURCE_INTEGRITY.md",
+      "acceptance_ids": [
+        "P01",
+        "P02",
+        "P03",
+        "P04",
+        "P05",
+        "P06",
+        "P07",
+        "P08",
+        "P09",
+        "P10",
+        "P11",
+        "P12",
+        "P13",
+        "P14"
+      ]
+    },
+    {
+      "number": "05",
+      "file": "05_PARTIAL_PROFILE_AND_FIELD_EVIDENCE.md",
+      "acceptance_ids": [
+        "E01",
+        "E02",
+        "E03",
+        "E04",
+        "E05",
+        "E06",
+        "E07",
+        "E08",
+        "E09",
+        "E10",
+        "E11"
+      ]
+    },
+    {
+      "number": "06",
+      "file": "06_CROSS_SCHOOL_COMPARISON_VISIBILITY_AND_IDENTITY.md",
+      "acceptance_ids": [
+        "C01",
+        "C02",
+        "C03",
+        "C04",
+        "C05",
+        "C06",
+        "C07",
+        "C08",
+        "C09",
+        "C10",
+        "C11",
+        "C12",
+        "C13",
+        "C14"
+      ]
+    },
+    {
+      "number": "07",
+      "file": "07_SQL_DEFINITION_FINGERPRINT_AND_DIFF.md",
+      "acceptance_ids": [
+        "H01",
+        "H02",
+        "H03",
+        "H04",
+        "H05",
+        "H06",
+        "H07",
+        "H08",
+        "H09"
+      ]
+    },
+    {
+      "number": "08",
+      "file": "08_CROSS_DOMAIN_INTEGRATION_AND_LEGACY_COMPATIBILITY.md",
+      "acceptance_ids": [
+        "I01",
+        "I02",
+        "I03",
+        "I04",
+        "I05",
+        "I06",
+        "I07",
+        "I08",
+        "I09"
+      ]
+    },
+    {
+      "number": "09",
+      "file": "09_TARGETED_REGRESSION_AND_TRACEABILITY.md",
+      "acceptance_ids": [
+        "T01",
+        "T02",
+        "T03",
+        "T04",
+        "T05",
+        "T06",
+        "T07",
+        "T08"
+      ]
+    },
+    {
+      "number": "10",
+      "file": "10_VERSION_DOCUMENTATION_AND_COMPATIBILITY.md",
+      "acceptance_ids": [
+        "M01",
+        "M02",
+        "M03",
+        "M04",
+        "M05",
+        "M06",
+        "M07"
+      ]
+    },
+    {
+      "number": "11",
+      "file": "11_FULL_OFFLINE_SECURITY_REAUDIT.md",
+      "acceptance_ids": [
+        "O01",
+        "O02",
+        "O03",
+        "O04",
+        "O05",
+        "O06",
+        "O07",
+        "O08",
+        "O09",
+        "O10"
+      ]
+    },
+    {
+      "number": "12",
+      "file": "12_WINDOWS_CI_AND_EXACT_CANDIDATE.md",
+      "acceptance_ids": [
+        "W01",
+        "W02",
+        "W03",
+        "W04",
+        "W05",
+        "W06"
+      ]
+    },
+    {
+      "number": "13",
+      "file": "13_LIVE_DB1_READONLY_VALIDATION.md",
+      "acceptance_ids": [
+        "V01",
+        "V02",
+        "V03",
+        "V04",
+        "V05",
+        "V06",
+        "V07",
+        "V08"
+      ]
+    },
+    {
+      "number": "14",
+      "file": "14_LIVE_DB2_READONLY_VALIDATION.md",
+      "acceptance_ids": [
+        "V09",
+        "V10",
+        "V11",
+        "V12",
+        "V13",
+        "V14",
+        "V15",
+        "V16"
+      ]
+    },
+    {
+      "number": "15",
+      "file": "15_REAL_OFFLINE_CROSS_SCHOOL_COMPARISON_SMOKE.md",
+      "acceptance_ids": [
+        "Q01",
+        "Q02",
+        "Q03",
+        "Q04",
+        "Q05",
+        "Q06",
+        "Q07",
+        "Q08",
+        "Q09"
+      ]
+    },
+    {
+      "number": "16",
+      "file": "16_EXPORT_REGENERATION_AND_HISTORY_SMOKE.md",
+      "acceptance_ids": [
+        "U01",
+        "U02",
+        "U03",
+        "U04",
+        "U05",
+        "U06",
+        "U07",
+        "U08",
+        "U09"
+      ]
+    },
+    {
+      "number": "17",
+      "file": "17_INDEPENDENT_FINE_COMB_AND_FREEZE_GATE.md",
+      "acceptance_ids": [
+        "F01",
+        "F02",
+        "F03",
+        "F04",
+        "F05",
+        "F06",
+        "F07",
+        "F08",
+        "F09",
+        "F10"
+      ]
+    }
+  ],
+  "total_files": 31,
+  "checksums_protected_file_count": 30,
+  "files": [
+    {
+      "name": "00_START_HERE.md",
+      "size_bytes": 5735,
+      "sha256": "ed308ada40aa6f19cc0075f25e38643b4dd3426ac1534f7717326143f2153841"
+    },
+    {
+      "name": "01_MASTER_REMEDIATION_PROMPT.md",
+      "size_bytes": 5992,
+      "sha256": "2007b9ca0faa723bd55f4dc8b5b8b841118a46efee3e5ef842b30c7181c936d5"
+    },
+    {
+      "name": "02_BASELINE_AND_RED_REPRODUCTION.md",
+      "size_bytes": 3347,
+      "sha256": "a18ba3d289280deb97ca2763ac5d3306943322133f391071afc618aacaf5feb0"
+    },
+    {
+      "name": "03_INDIRECT_COMPUTED_DEPENDENCY_AND_ROOT_SAFETY.md",
+      "size_bytes": 6829,
+      "sha256": "4b79e629e3f2defd11e725953293fb8db66dd23d577e000454e97d4f1298ec93"
+    },
+    {
+      "name": "04_TYPED_PROFILE_PUBLICATION_AND_SOURCE_INTEGRITY.md",
+      "size_bytes": 8206,
+      "sha256": "73be2373085c2854b79a9049beca2464f28459d6071ab1a86a521da2b47c002f"
+    },
+    {
+      "name": "05_PARTIAL_PROFILE_AND_FIELD_EVIDENCE.md",
+      "size_bytes": 5961,
+      "sha256": "3e3b582a5adf381d780bae5ebf9a1b889b1908c92b4ccf62b1d28c95fe00b4e1"
+    },
+    {
+      "name": "06_CROSS_SCHOOL_COMPARISON_VISIBILITY_AND_IDENTITY.md",
+      "size_bytes": 7442,
+      "sha256": "ff07f34f1ee78a5c1371e4b1367dd26320916f8a2a92e6508a9a3dee4ac80d24"
+    },
+    {
+      "name": "07_SQL_DEFINITION_FINGERPRINT_AND_DIFF.md",
+      "size_bytes": 5093,
+      "sha256": "626d03700de196a80912adc617b3b0b0f3325ba8fd921238179ee7f884ae1333"
+    },
+    {
+      "name": "08_CROSS_DOMAIN_INTEGRATION_AND_LEGACY_COMPATIBILITY.md",
+      "size_bytes": 3924,
+      "sha256": "35b701b415d24d5eae3a91cc5ca23ff5c155210ec01488a022b6a8f9d0143257"
+    },
+    {
+      "name": "09_TARGETED_REGRESSION_AND_TRACEABILITY.md",
+      "size_bytes": 3200,
+      "sha256": "53686ae72b2507b90a4a55e3432013c54547395dcabf85411d415a9ad497c737"
+    },
+    {
+      "name": "10_VERSION_DOCUMENTATION_AND_COMPATIBILITY.md",
+      "size_bytes": 3285,
+      "sha256": "bbff6b5a66826b6887545afa9afbc84fcd4ce5bf2fc52b032d72dca71c62020a"
+    },
+    {
+      "name": "11_FULL_OFFLINE_SECURITY_REAUDIT.md",
+      "size_bytes": 4210,
+      "sha256": "483ce88c57fc53f293a80dd4f6f8cd68504630789101917e68accdc9ed98d1bb"
+    },
+    {
+      "name": "12_WINDOWS_CI_AND_EXACT_CANDIDATE.md",
+      "size_bytes": 2448,
+      "sha256": "b67847d1e78cde66e0ac02dd8c4582cceadb10f714fb576f53d8814660881f46"
+    },
+    {
+      "name": "13_LIVE_DB1_READONLY_VALIDATION.md",
+      "size_bytes": 4988,
+      "sha256": "427fce09a15c4803940a4c6a79d4cc327b6c637913d1251a9b2c343599d4c17c"
+    },
+    {
+      "name": "14_LIVE_DB2_READONLY_VALIDATION.md",
+      "size_bytes": 2906,
+      "sha256": "a767d3506389ac8893199de8b423d46067638ceb380caf886c52562bee6374f1"
+    },
+    {
+      "name": "15_REAL_OFFLINE_CROSS_SCHOOL_COMPARISON_SMOKE.md",
+      "size_bytes": 4464,
+      "sha256": "95c1e854d8ed208f03c1333dd77c861327a2318b6521eac29d664c53200095c7"
+    },
+    {
+      "name": "16_EXPORT_REGENERATION_AND_HISTORY_SMOKE.md",
+      "size_bytes": 4046,
+      "sha256": "3665c654d6429b7a4d981df5dc5c92f0cc4daf26d985345d8fe49ac4e49c7e35"
+    },
+    {
+      "name": "17_INDEPENDENT_FINE_COMB_AND_FREEZE_GATE.md",
+      "size_bytes": 5170,
+      "sha256": "bf00fa2ca8e6eb39d32de80bdbd51629b919f21cc6af166f925a61fe63b3071d"
+    },
+    {
+      "name": "ACCEPTANCE_MATRIX.json",
+      "size_bytes": 37867,
+      "sha256": "bb33e4059d47a93ab7522230f390d8751d3321302813579f9ed2856394444267"
+    },
+    {
+      "name": "ACCEPTANCE_MATRIX.md",
+      "size_bytes": 27239,
+      "sha256": "3cdeb5e91956ad261b77500f52c4f68302d6cca002f4661589919d48ea1100b2"
+    },
+    {
+      "name": "DO_NOT_CHANGE_SCOPE.md",
+      "size_bytes": 3376,
+      "sha256": "7c48031a59ae951a2cac0f3efdfcdadc14c4a24be15be37ee47529e899103858"
+    },
+    {
+      "name": "EVIDENCE_AND_RETEST_POLICY.md",
+      "size_bytes": 5717,
+      "sha256": "06b9f76374ab487dc1b719386f3b389647d169e8a5d1c89a955256cddb1eface"
+    },
+    {
+      "name": "FINAL_FREEZE_CHECKLIST.md",
+      "size_bytes": 4141,
+      "sha256": "9e81debd41cb5549ea8d9109aa82e5d48072cd2a8bea677fef176f3d545d22b4"
+    },
+    {
+      "name": "IMPLEMENTATION_REPORT_TEMPLATE.md",
+      "size_bytes": 6133,
+      "sha256": "ca7cb92d1afa3c8e6873c3821ffca1d97b5b557883d46b256057b93a6fc05b1d"
+    },
+    {
+      "name": "OPERATOR_AUTHORIZATION_TEMPLATE.md",
+      "size_bytes": 3687,
+      "sha256": "bc45d94699200036102f9a584ed718c5934badd79655366f320cb9686a225a6b"
+    },
+    {
+      "name": "SOURCE_AUDIT_REFERENCE.md",
+      "size_bytes": 17988,
+      "sha256": "4065037f6eb24cc28c2c8236f744fa0fe9ddd1821b524dac5c133af6ebbfe9cb"
+    },
+    {
+      "name": "SOURCE_FINDINGS_REFERENCE.md",
+      "size_bytes": 4135,
+      "sha256": "a3d8ab8202af8f6d0d7eecb7d9730fa9a2a25ebe9ca4f2c4bd19d559870c4f29"
+    },
+    {
+      "name": "SYNTHETIC_REGRESSION_CATALOG.md",
+      "size_bytes": 9215,
+      "sha256": "5d0c0608dd1ec38561498e4746804138f30fd47d0c7c4c07213f334189a7caa0"
+    },
+    {
+      "name": "VERIFY_PACK.md",
+      "size_bytes": 2294,
+      "sha256": "bd04c68b85b9e61f506c5bfb9adfe4b9298cfb4415783b78670467024ef17d17"
+    }
+  ],
+  "checksum_notes": "Manifest lists payload files (excluding itself and PACK_CHECKSUMS.sha256); checksum file lists all payload files and PACK_MANIFEST.json and excludes itself.",
+  "authorization_notes": "No implementation, Git write, live DB connection, private data publication, merge, tag, release or deploy authorized by this pack."
+}

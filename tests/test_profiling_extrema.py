@@ -104,11 +104,13 @@ class ProfilingExtremaTests(unittest.TestCase):
             "columns": [{
                 "schema_name": "dbo", "object_name": "Fixture", "column_name": "Value",
                 "data_type": data_type, "system_data_type": system_data_type,
-                "object_type": "USER_TABLE", "is_computed": False, "column_id": 1,
+                "object_type": "USER_TABLE", "object_id": 1,
+                "is_computed": False, "is_hidden": False, "column_id": 1,
             }],
             "table_sizes": [{"schema_name": "dbo", "object_name": "Fixture", "row_count": int(result.get("total_rows") or 0)}],
             "extended_properties": [], "tables": [{"schema_name": "dbo", "object_name": "Fixture", "object_id": 1}],
-            "dependencies": [], "synonyms": [], "external_tables": [], "security_predicates": [],
+            "views": [], "functions": [], "dependencies": [], "synonyms": [],
+            "external_tables": [], "security_predicates": [],
         }
 
         def fetch(sql: str, **_kwargs: object) -> list[dict[str, object]]:
@@ -142,10 +144,11 @@ class ProfilingExtremaTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         run = SequentialRun(Settings(server="sql01", databases=("School",), output_root=Path(temporary.name) / "output", discovery_mode="safe-profile"), "School")
         run.data = {
-            "columns": [{"schema_name": "dbo", "object_name": "Fixture", "column_name": "Value", "data_type": "int", "object_type": "USER_TABLE", "is_computed": False, "column_id": 1}],
+            "columns": [{"schema_name": "dbo", "object_name": "Fixture", "object_id": 1, "column_name": "Value", "data_type": "int", "object_type": "USER_TABLE", "is_computed": False, "is_hidden": False, "column_id": 1}],
             "table_sizes": [{"schema_name": "dbo", "object_name": "Fixture", "row_count": 0}],
             "extended_properties": [], "tables": [{"schema_name": "dbo", "object_name": "Fixture", "object_id": 1}],
-            "dependencies": [], "synonyms": [], "external_tables": [], "security_predicates": [],
+            "views": [], "functions": [], "dependencies": [], "synonyms": [],
+            "external_tables": [], "security_predicates": [],
         }
         run.fetch_dynamic = MagicMock(side_effect=[[
             {"total_rows": 0, "non_null_count": 0, "distinct_count": 0, "minimum_value": None, "maximum_value": None, "zero_count": 0, "negative_count": 0, "average_numeric": None, "standard_deviation_numeric": None}
@@ -163,10 +166,11 @@ class ProfilingExtremaTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         run = SequentialRun(Settings(server="sql01", databases=("School",), output_root=Path(temporary.name) / "output", discovery_mode="safe-profile"), "School")
         run.data = {
-            "columns": [{"schema_name": "dbo", "object_name": "Fixture", "column_name": "Value", "data_type": "uniqueidentifier", "system_data_type": "uniqueidentifier", "object_type": "USER_TABLE", "is_computed": False, "column_id": 1}],
+            "columns": [{"schema_name": "dbo", "object_name": "Fixture", "object_id": 1, "column_name": "Value", "data_type": "uniqueidentifier", "system_data_type": "uniqueidentifier", "object_type": "USER_TABLE", "is_computed": False, "is_hidden": False, "column_id": 1}],
             "table_sizes": [{"schema_name": "dbo", "object_name": "Fixture", "row_count": 1}],
             "extended_properties": [], "tables": [{"schema_name": "dbo", "object_name": "Fixture", "object_id": 1}],
-            "dependencies": [], "synonyms": [], "external_tables": [], "security_predicates": [],
+            "views": [], "functions": [], "dependencies": [], "synonyms": [],
+            "external_tables": [], "security_predicates": [],
         }
 
         def fetch(sql: str, **_kwargs: object) -> list[dict[str, object]]:
@@ -203,10 +207,11 @@ class ProfilingExtremaTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         run = SequentialRun(Settings(server="sql01", databases=("School",), output_root=Path(temporary.name) / "output", discovery_mode="safe-profile", profile_max_distinct_values=2), "School")
         run.data = {
-            "columns": [{"schema_name": "dbo", "object_name": "Fixture", "column_name": "Value", "data_type": "nvarchar", "object_type": "USER_TABLE", "is_computed": False, "column_id": 1}],
+            "columns": [{"schema_name": "dbo", "object_name": "Fixture", "object_id": 1, "column_name": "Value", "data_type": "nvarchar", "object_type": "USER_TABLE", "is_computed": False, "is_hidden": False, "column_id": 1}],
             "table_sizes": [{"schema_name": "dbo", "object_name": "Fixture", "row_count": 3}],
             "extended_properties": [], "tables": [{"schema_name": "dbo", "object_name": "Fixture", "object_id": 1}],
-            "dependencies": [], "synonyms": [], "external_tables": [], "security_predicates": [],
+            "views": [], "functions": [], "dependencies": [], "synonyms": [],
+            "external_tables": [], "security_predicates": [],
         }
         long_value = "é" * 5001
         bounded_value = long_value[:4000]

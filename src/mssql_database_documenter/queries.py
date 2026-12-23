@@ -26,7 +26,19 @@ QUERIES: tuple[QuerySpec, ...] = (
                 CAST(SERVERPROPERTY('ServerName') AS nvarchar(256)) AS server_name,
                 DB_NAME() AS database_name,
                 SUSER_SNAME() AS login_name,
-                CONVERT(varchar(128), HASHBYTES('SHA2_256', SUSER_SID()), 2) AS visibility_scope_sha256
+                CONVERT(varchar(64), HASHBYTES('SHA2_256', SUSER_SID()), 2) AS principal_identity_sha256,
+                CASE WHEN SERVERPROPERTY('ServerName') IS NULL THEN NULL ELSE
+                    CONVERT(varchar(64), HASHBYTES('SHA2_256',
+                        CONVERT(varbinary(512), CAST(SERVERPROPERTY('ServerName') AS nvarchar(256)))), 2)
+                END AS server_instance_identity_sha256,
+                CASE WHEN SERVERPROPERTY('ServerName') IS NULL OR DB_NAME() IS NULL THEN NULL ELSE
+                    CONVERT(varchar(64), HASHBYTES('SHA2_256',
+                        CONVERT(varbinary(1024), CONCAT(
+                            CAST(SERVERPROPERTY('ServerName') AS nvarchar(256)), NCHAR(0), DB_NAME()
+                        ))), 2)
+                END AS database_source_identity_sha256,
+                HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION') AS has_view_definition,
+                HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'SELECT') AS has_database_select
         """,
     ),
     QuerySpec(
@@ -678,13 +690,15 @@ METADATA_COMPLETENESS_QUERIES: tuple[QuerySpec, ...] = (
     QuerySpec(
         name="security_predicates", stage="metadata", output_folder="04_Tables",
         output_name="SECURITY_PREDICATES.csv", feature_family="row_level_security_read_safety",
-        columns=("server_name", "database_name", "target_object_id", "target_schema", "target_object", "policy_object_id", "predicate_id", "predicate_type", "operation_desc", "is_enabled"),
+        columns=("server_name", "database_name", "target_object_id", "target_schema", "target_object", "policy_object_id", "policy_schema", "policy_name", "predicate_id", "predicate_type", "operation_desc", "is_enabled"),
         sql="""
             SELECT CAST('[SANITIZED]' AS nvarchar(256)) AS server_name,
                    DB_NAME() AS database_name, sp.target_object_id,
                    OBJECT_SCHEMA_NAME(sp.target_object_id) AS target_schema,
                    OBJECT_NAME(sp.target_object_id) AS target_object,
                    sp.object_id AS policy_object_id,
+                   OBJECT_SCHEMA_NAME(pol.object_id) AS policy_schema,
+                   pol.name AS policy_name,
                    sp.security_predicate_id AS predicate_id,
                    sp.predicate_type_desc AS predicate_type,
                    sp.operation_desc, pol.is_enabled

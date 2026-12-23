@@ -42,6 +42,12 @@ def _manifested_run(output_root: Path, secret: str) -> Path:
         writer = csv.DictWriter(handle, fieldnames=("schema_name", "object_name"))
         writer.writeheader()
         writer.writerows(({"schema_name": "dbo", "object_name": "Student"}, {"schema_name": "dbo", "object_name": "Class"}))
+    current_procedures = run / "09_Stored_Procedures" / "STORED_PROCEDURE_CATALOGUE.csv"
+    current_procedures.parent.mkdir()
+    with current_procedures.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=("schema_name", "object_name"))
+        writer.writeheader()
+        writer.writerow({"schema_name": "dbo", "object_name": "CurrentProcedure"})
     return run
 
 
@@ -79,13 +85,36 @@ class ReportRegenerationTests(unittest.TestCase):
             result = regenerate_reports(load_run(source), output_root)
             html_source = result["html"].read_text(encoding="utf-8")
             self.assertNotIn("<script", html_source.casefold())
-            for text in ("Regenerated report", "School", "metadata+logic", "Canonical executive summary", "TABLE_CATALOGUE.csv", "2"):
+            for text in ("Regenerated report", "School", "metadata+logic", "Canonical executive summary", "TABLE_CATALOGUE.csv", "STORED_PROCEDURE_CATALOGUE.csv", "Current canonical catalogue path selected", "2"):
                 self.assertIn(text, html_source)
             rendered = render_file(result["html"])
             self.assertEqual(rendered["kind"], "html")
             self.assertTrue(rendered["trusted"])
             self.assertIn("Regenerated report", rendered["html"])
             self.assertIn("Canonical executive summary", rendered["html"])
+
+    def test_regeneration_reads_legacy_catalogue_path_without_rewriting_it(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output_root = Path(directory) / "output"
+            source = _manifested_run(output_root, "not-present")
+            current = source / "09_Stored_Procedures" / "STORED_PROCEDURE_CATALOGUE.csv"
+            current.unlink()
+            current.parent.rmdir()
+            legacy = source / "11_Programmable_Objects" / "STORED_PROCEDURES.csv"
+            legacy.parent.mkdir()
+            with legacy.open("w", encoding="utf-8-sig", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=("schema_name", "object_name"))
+                writer.writeheader()
+                writer.writerow({"schema_name": "dbo", "object_name": "LegacyProcedure"})
+            before = _hashes(source)
+
+            result = regenerate_reports(load_run(source), output_root)
+
+            self.assertEqual(_hashes(source), before)
+            report = result["markdown"].read_text(encoding="utf-8")
+            self.assertIn("11_Programmable_Objects/STORED_PROCEDURES.csv", report)
+            self.assertIn("LEGACY_FALLBACK", report)
+            self.assertIn("no source file was moved or upgraded", report)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from .normalizers import read_csv_rows
-from .availability import CATEGORY_CONTRACTS, EvidenceAvailability, SCHEMA_VERSION, infer_availability, coerce_availability
+from .normalizers import exact_identity_key
+from .source_identity import coerce_source_identity
+from .availability import (
+    CATEGORY_CONTRACTS, COLUMN_PROFILE_FIELDS, COLUMN_PROFILE_KEYS,
+    EvidenceAvailability, LEGACY_SCHEMA_VERSIONS, SCHEMA_VERSION,
+    infer_availability, coerce_availability,
+)
 from ..lifecycle import LIFECYCLE_SCHEMA_VERSION, stage_id, unknown_legacy_lifecycle
 
 
@@ -55,13 +61,52 @@ class RunSnapshot:
         path = self.root / relative_path
         return path.read_text(encoding="utf-8-sig", errors="replace") if path.is_file() else None
 
+    def source_identity(self) -> dict[str, Any]:
+        """Return sanitized v1 source identity or explicit conservative legacy state."""
+        summary_value = self.summary.get("source_identity")
+        summary_identity = (
+            coerce_source_identity(summary_value, database_name=self.database)
+            if isinstance(summary_value, dict) else None
+        )
+        contract_identity = None
+        contract_path = self.root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json"
+        if contract_path.is_file():
+            try:
+                document = json.loads(contract_path.read_text(encoding="utf-8-sig"))
+                if isinstance(document, dict) and isinstance(document.get("source_identity"), dict):
+                    contract_identity = coerce_source_identity(document["source_identity"], database_name=self.database)
+            except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
+                pass
+        if summary_identity and contract_identity:
+            comparison_fields = (
+                "state", "source_identity_sha256", "instance_identity_sha256",
+                "database_name", "database_collation",
+            )
+            summary_coverage = summary_identity.get("coverage_evidence") or {}
+            contract_coverage = contract_identity.get("coverage_evidence") or {}
+            if (
+                any(summary_identity.get(field) != contract_identity.get(field) for field in comparison_fields)
+                or summary_coverage.get("fingerprint_sha256") != contract_coverage.get("fingerprint_sha256")
+            ):
+                unknown = coerce_source_identity(None, database_name=self.database)
+                unknown["provenance"] = "conflicting-persisted-source-identity"
+                return unknown
+        if summary_identity:
+            return summary_identity
+        if contract_identity:
+            return contract_identity
+        return coerce_source_identity(None, database_name=self.database)
+
     def evidence_availability(self, category: str) -> EvidenceAvailability:
         """Load the positive category contract, or infer legacy evidence conservatively."""
         contract_path = self.root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json"
         if contract_path.is_file():
             try:
                 document = json.loads(contract_path.read_text(encoding="utf-8-sig"))
-                if document.get("schema_version") == SCHEMA_VERSION:
+                if not isinstance(document, dict):
+                    raise ValueError("availability document is not an object")
+                schema_version = str(document.get("schema_version") or "")
+                if schema_version == SCHEMA_VERSION:
                     entry = (document.get("categories") or {}).get(category)
                     if isinstance(entry, dict):
                         decision = coerce_availability(entry)
@@ -77,13 +122,84 @@ class RunSnapshot:
                                 "FAILED", "Persisted artifact-presence evidence contradicts the run tree.",
                                 "contract-integrity-check", any(actual_present), False, False,
                             )
+                        if category == "column_profiles":
+                            actual_rows = self.csv(paths[0]) if actual_present[0] else []
+                            actual_identities = [
+                                tuple(exact_identity_key(row.get(key)) for key in COLUMN_PROFILE_KEYS)
+                                for row in actual_rows
+                            ]
+                            evidence_identities: list[tuple[str, ...]] = []
+                            valid_row_evidence = True
+                            for item in decision.row_evidence:
+                                identity = item.get("identity")
+                                fields = item.get("fields")
+                                if not isinstance(identity, dict) or not isinstance(fields, dict):
+                                    valid_row_evidence = False
+                                    break
+                                evidence_identities.append(tuple(
+                                    exact_identity_key(identity.get(key))
+                                    for key in COLUMN_PROFILE_KEYS
+                                ))
+                                if not all(
+                                    isinstance(fields.get(name), dict)
+                                    and isinstance(fields[name].get("state"), str)
+                                    for name in COLUMN_PROFILE_FIELDS
+                                ):
+                                    valid_row_evidence = False
+                                    break
+                            if (
+                                not valid_row_evidence
+                                or len(evidence_identities) != len(set(evidence_identities))
+                                or set(evidence_identities) != set(actual_identities)
+                                or len(actual_identities) != len(set(actual_identities))
+                            ):
+                                return EvidenceAvailability(
+                                    "FAILED", "Persisted row/field evidence contradicts the column-profile artifact.",
+                                    "contract-integrity-check", any(actual_present), False, False,
+                                )
+                            recomputed = infer_availability(
+                                self.root, category, self.manifest, self.summary,
+                                visibility_scope=decision.visibility_scope,
+                                producer_context=True,
+                                mode_context=decision.query_context,
+                            )
+                            if (
+                                recomputed.row_evidence != decision.row_evidence
+                                or recomputed.identity_coverage != decision.identity_coverage
+                                or recomputed.state != decision.state
+                                or recomputed.absence_supported != decision.absence_supported
+                                or recomputed.observed_supported != decision.observed_supported
+                            ):
+                                return EvidenceAvailability(
+                                    "FAILED", "Persisted row/field evidence does not match recomputed artifact evidence.",
+                                    "contract-integrity-check", any(actual_present), False, False,
+                                )
                         return EvidenceAvailability(
                             decision.state, decision.reason, "persisted-contract", decision.artifact_present,
                             decision.absence_supported, decision.observed_supported, decision.visibility_scope,
+                            decision.identity_coverage, decision.row_evidence, decision.query_context,
                         )
-            except (OSError, UnicodeError, json.JSONDecodeError):
-                pass
-        return infer_availability(self.root, category, self.manifest, self.summary)
+                    return EvidenceAvailability(
+                        "FAILED", "Persisted availability contract is missing the requested category.",
+                        "contract-integrity-check", False,
+                    )
+                if schema_version and schema_version not in LEGACY_SCHEMA_VERSIONS:
+                    return EvidenceAvailability(
+                        "UNKNOWN_LEGACY", "Availability contract version is unsupported; no evidence was upgraded.",
+                        "unsupported-contract-version", False,
+                    )
+            except (OSError, UnicodeError, json.JSONDecodeError, ValueError, TypeError):
+                return EvidenceAvailability(
+                    "FAILED", "Persisted availability contract is unreadable or malformed.",
+                    "contract-integrity-check", False,
+                )
+        return infer_availability(
+            self.root, category, self.manifest, self.summary,
+            mode_context={
+                "mode": self.summary.get("mode", "UNKNOWN"),
+                **(self.summary.get("profile_settings") if isinstance(self.summary.get("profile_settings"), dict) else {}),
+            },
+        )
 
 
 def _find_manifest(root: Path) -> Path:

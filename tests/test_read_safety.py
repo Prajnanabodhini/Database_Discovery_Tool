@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 from mssql_database_documenter.config import Settings
 from mssql_database_documenter.fullrun import SequentialRun
 from mssql_database_documenter.profiling.read_safety import (
+    DataReadProofContext,
     evaluate_data_read_safety,
     evaluate_run_data_read_safety,
 )
@@ -13,6 +14,8 @@ from mssql_database_documenter.profiling.sampler import build_sample_plan
 
 
 COMPLETE = {
+    "objects": True,
+    "columns": True,
     "dependencies": True,
     "synonyms": True,
     "external_tables": True,
@@ -29,7 +32,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
             "object_name": "OuterView",
             "object_id": 1,
             "object_type": "VIEW",
-            "tables": ({"schema_name": "dbo", "object_name": "Student", "object_id": 3},),
+            "tables": ({"schema_name": "dbo", "object_name": "Student", "object_id": 3, "object_type": "USER_TABLE"},),
             "views": (
                 {"schema_name": "reporting", "object_name": "OuterView", "object_id": 1, "object_type": "VIEW", "definition_available": True, "definition_sanitized": "SELECT * FROM reporting.InnerView"},
                 {"schema_name": "reporting", "object_name": "InnerView", "object_id": 2, "object_type": "VIEW", "definition_available": True, "definition_sanitized": "SELECT * FROM dbo.Student"},
@@ -151,7 +154,11 @@ class RecursiveReadSafetyTests(unittest.TestCase):
 
     def test_external_table_rls_clr_and_incomplete_catalogues_are_denied(self):
         table_args = dict(schema_name="dbo", object_name="Student", object_id=3, object_type="USER_TABLE", views=(), dependencies=())
-        external = self.decide(**table_args, tables=(), external_tables=({"schema_name": "dbo", "object_name": "Student", "object_id": 3, "object_type": "EXTERNAL_TABLE"},))
+        external = self.decide(
+            **{**table_args, "object_type": "EXTERNAL_TABLE"},
+            tables=(),
+            external_tables=({"schema_name": "dbo", "object_name": "Student", "object_id": 3, "object_type": "EXTERNAL_TABLE"},),
+        )
         self.assertIn("EXTERNAL_TABLE_READ", external.reasons)
         rls = self.decide(**table_args, security_predicates=({"target_object_id": 3, "is_enabled": True},))
         self.assertIn("ROW_LEVEL_SECURITY_PREDICATE", rls.reasons)
@@ -208,6 +215,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
         decision = evaluate_run_data_read_safety(
             run, schema_name="dbo", object_name="Student",
             object_type="USER_TABLE",
+            proof_context=DataReadProofContext("EXACT_ROW_COUNT", count_only=True),
         )
 
         self.assertFalse(decision.allowed)
@@ -220,6 +228,13 @@ class RecursiveReadSafetyTests(unittest.TestCase):
         decision = self.decide(**{
             "schema_name": "dbo", "object_name": "Student", "object_id": 3,
             "object_type": "USER_TABLE", "views": (), "dependencies": (),
+            "columns": (
+                {"schema_name": "dbo", "object_name": "Student", "object_id": 3, "column_name": "StudentId", "column_id": 1, "is_computed": False, "is_hidden": False},
+                {"schema_name": "dbo", "object_name": "Student", "object_id": 3, "column_name": "Name", "column_id": 2, "is_computed": False, "is_hidden": False},
+            ),
+            "proof_context": DataReadProofContext(
+                "BOUNDED_SAMPLE", projected_columns=("StudentId", "Name"),
+            ),
         })
         plan = build_sample_plan(
             schema_name="dbo", object_name="Student", object_type="USER_TABLE",
@@ -236,11 +251,266 @@ class RecursiveReadSafetyTests(unittest.TestCase):
         decision = self.decide(
             schema_name="dbo", object_name="Student", object_id=3,
             object_type="USER_TABLE", views=(),
+            columns=(
+                {"schema_name": "dbo", "object_name": "Student", "object_id": 3, "column_name": "StudentId", "column_id": 1, "is_computed": False, "is_hidden": False},
+                {"schema_name": "dbo", "object_name": "Student", "object_id": 3, "column_name": "RemoteComputed", "column_id": 2, "is_computed": True, "is_hidden": False},
+            ),
+            proof_context=DataReadProofContext(
+                "COLUMN_PROFILE", projected_columns=("StudentId",),
+            ),
             dependencies=({
                 "source_object_id": 3, "source_column_id": 2,
                 "target_database": "OtherDb", "target_schema": "dbo",
                 "target_object": "RemoteFunction",
             },),
+        )
+        self.assertTrue(decision.allowed)
+
+    def test_missing_root_is_never_fabricated_even_when_catalogues_are_complete(self):
+        decision = self.decide(
+            schema_name="dbo", object_name="MissingRoot", object_id=999,
+            object_type="USER_TABLE", views=(), tables=(), dependencies=(),
+            proof_context=DataReadProofContext("EXACT_ROW_COUNT", count_only=True),
+        )
+        self.assertFalse(decision.allowed)
+        self.assertIn("ROOT_OBJECT_MISSING_OR_AMBIGUOUS", decision.reasons)
+
+    def test_root_and_projection_identity_mismatches_fail_closed(self):
+        table = {
+            "schema_name": "dbo", "object_name": "Student",
+            "object_id": 3, "object_type": "USER_TABLE",
+        }
+        columns = (
+            {**table, "column_name": "StudentId", "column_id": 1, "is_computed": False, "is_hidden": False},
+            {**table, "column_name": "OtherId", "column_id": 2, "is_computed": False, "is_hidden": False},
+        )
+        for updates in (
+            {"object_id": 4, "object_type": "USER_TABLE"},
+            {"object_id": 3, "object_type": "VIEW"},
+            {"object_id": None, "object_name": "student", "object_type": "USER_TABLE"},
+        ):
+            with self.subTest(updates=updates):
+                decision = self.decide(**{
+                    "schema_name": "dbo", "object_name": "Student", "object_id": 3,
+                    "object_type": "USER_TABLE", "tables": (table,), "views": (),
+                    "dependencies": (), "columns": columns,
+                    "proof_context": DataReadProofContext(
+                        "COLUMN_PROFILE", projected_columns=("StudentId",),
+                        column_ids=(1,),
+                    ),
+                    **updates,
+                })
+                self.assertFalse(decision.allowed)
+                self.assertIn("ROOT_OBJECT_MISSING_OR_AMBIGUOUS", decision.reasons)
+
+        mismatched_projection = self.decide(
+            schema_name="dbo", object_name="Student", object_id=3,
+            object_type="USER_TABLE", tables=(table,), views=(),
+            dependencies=(), columns=columns,
+            proof_context=DataReadProofContext(
+                "COLUMN_PROFILE", projected_columns=("StudentId",),
+                column_ids=(2,),
+            ),
+        )
+        self.assertFalse(mismatched_projection.allowed)
+        self.assertIn(
+            "PROJECTED_COLUMN_IDENTITY_MISMATCH",
+            mismatched_projection.reasons,
+        )
+
+    def test_unresolved_target_minor_id_and_projection_specific_cache_are_safe(self):
+        table = {
+            "schema_name": "dbo", "object_name": "Student",
+            "object_id": 3, "object_type": "USER_TABLE",
+        }
+        columns = (
+            {**table, "column_name": "StudentId", "column_id": 1, "is_computed": False, "is_hidden": False},
+            {**table, "column_name": "RemoteComputed", "column_id": 2, "is_computed": True, "is_hidden": False},
+        )
+        missing_minor = self.decide(
+            dependencies=({
+                "source_object_id": 1, "referenced_id": 3,
+                "target_schema": "dbo", "target_object": "Student",
+                "target_column_id": 99,
+            },),
+            columns=columns,
+        )
+        self.assertFalse(missing_minor.allowed)
+        self.assertIn("PROJECTED_COLUMN_MISSING_OR_AMBIGUOUS", missing_minor.reasons)
+
+        common = dict(
+            schema_name="dbo", object_name="Student", object_id=3,
+            object_type="USER_TABLE", tables=(table,), views=(), columns=columns,
+            dependencies=({
+                "source_object_id": 3, "source_column_id": 2,
+                "target_database": "OtherDb", "target_schema": "dbo",
+                "target_object": "RemoteFunction",
+            },),
+        )
+        safe = self.decide(
+            **common,
+            proof_context=DataReadProofContext(
+                "COLUMN_PROFILE", projected_columns=("StudentId",), column_ids=(1,),
+            ),
+        )
+        unsafe = self.decide(
+            **common,
+            proof_context=DataReadProofContext(
+                "COLUMN_PROFILE", projected_columns=("RemoteComputed",), column_ids=(2,),
+            ),
+        )
+        self.assertTrue(safe.allowed)
+        self.assertFalse(unsafe.allowed)
+        self.assertIn("CROSS_DATABASE_DEPENDENCY", unsafe.reasons)
+
+    def test_view_computed_column_udf_remote_chain_is_denied_before_sample_plan(self):
+        views = ({
+            "schema_name": "reporting", "object_name": "ComputedView",
+            "object_id": 10, "object_type": "VIEW",
+            "definition_available": True,
+            "definition_sanitized": "SELECT DerivedValue FROM dbo.BaseTable",
+        },)
+        tables = ({
+            "schema_name": "dbo", "object_name": "BaseTable",
+            "object_id": 20, "object_type": "USER_TABLE",
+        },)
+        functions = ({
+            "schema_name": "dbo", "object_name": "LocalFn", "object_id": 30,
+            "object_type": "SQL_SCALAR_FUNCTION", "definition_available": True,
+            "definition_sanitized": "RETURN 1",
+        },)
+        columns = (
+            {"schema_name": "reporting", "object_name": "ComputedView", "object_id": 10, "column_name": "DerivedValue", "column_id": 1, "is_computed": False, "is_hidden": False},
+            {"schema_name": "dbo", "object_name": "BaseTable", "object_id": 20, "column_name": "DerivedValue", "column_id": 2, "is_computed": True, "is_hidden": False},
+        )
+        dependencies = (
+            {"source_object_id": 10, "source_column_id": 1, "referenced_id": 20, "target_schema": "dbo", "target_object": "BaseTable", "target_column_id": 2, "target_column": "DerivedValue"},
+            {"source_object_id": 20, "source_column_id": 2, "referenced_id": 30, "target_schema": "dbo", "target_object": "LocalFn"},
+            {"source_object_id": 30, "target_database": "OtherDb", "target_schema": "dbo", "target_object": "RemoteTable"},
+        )
+        decision = self.decide(
+            schema_name="reporting", object_name="ComputedView", object_id=10,
+            object_type="VIEW", views=views, tables=tables,
+            functions=functions, columns=columns, dependencies=dependencies,
+            proof_context=DataReadProofContext(
+                "BOUNDED_SAMPLE", projected_columns=("DerivedValue",),
+            ),
+        )
+        plan = build_sample_plan(
+            schema_name="reporting", object_name="ComputedView", object_type="VIEW",
+            requested_rows=5, sample_tables=False, sample_views=True,
+            sample_large_tables=False, estimated_rows=None,
+            profile_large_table_threshold=10, read_safety=decision,
+            projection_columns=("DerivedValue",),
+        )
+        self.assertFalse(decision.allowed)
+        self.assertIn("CROSS_DATABASE_DEPENDENCY", decision.reasons)
+        self.assertFalse(plan.enabled)
+        self.assertEqual(plan.sql, "")
+
+    def test_indirect_computed_chain_never_reaches_production_sample_driver(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = SequentialRun(Settings(
+                server="sql01", databases=("School",),
+                output_root=Path(directory) / "output",
+                discovery_mode="safe-profile", sample_tables=False,
+                sample_views=True,
+            ), "School")
+            run.data = {
+                "views": [{
+                    "schema_name": "reporting", "object_name": "ComputedView",
+                    "object_id": 10, "object_type": "VIEW",
+                    "definition_available": True,
+                    "definition_sanitized": "SELECT DerivedValue FROM dbo.BaseTable",
+                }],
+                "tables": [{
+                    "schema_name": "dbo", "object_name": "BaseTable",
+                    "object_id": 20, "object_type": "USER_TABLE",
+                }],
+                "functions": [{
+                    "schema_name": "dbo", "object_name": "LocalFn",
+                    "object_id": 30, "object_type": "SQL_SCALAR_FUNCTION",
+                    "definition_available": True, "definition_sanitized": "RETURN 1",
+                }],
+                "columns": [
+                    {"schema_name": "reporting", "object_name": "ComputedView", "object_type": "VIEW", "object_id": 10, "column_name": "DerivedValue", "column_id": 1, "data_type": "int", "is_computed": False, "is_hidden": False},
+                    {"schema_name": "dbo", "object_name": "BaseTable", "object_type": "USER_TABLE", "object_id": 20, "column_name": "DerivedValue", "column_id": 2, "data_type": "int", "is_computed": True, "is_hidden": False},
+                ],
+                "dependencies": [
+                    {"source_object_id": 10, "source_column_id": 1, "referenced_id": 20, "target_schema": "dbo", "target_object": "BaseTable", "target_column_id": 2, "target_column": "DerivedValue"},
+                    {"source_object_id": 20, "source_column_id": 2, "referenced_id": 30, "target_schema": "dbo", "target_object": "LocalFn"},
+                    {"source_object_id": 30, "target_database": "OtherDb", "target_schema": "dbo", "target_object": "RemoteTable"},
+                ],
+                "synonyms": [], "external_tables": [],
+                "security_predicates": [], "static_references": [],
+                "table_sizes": [], "primary_keys": [], "indexes": [],
+                "extended_properties": [],
+            }
+            run.fetch_dynamic = MagicMock(
+                side_effect=AssertionError("unsafe sample reached driver boundary"),
+            )
+            run.prompt08_samples()
+            run.fetch_dynamic.assert_not_called()
+            view_row = next(
+                row for row in run.data["sample_index"]
+                if row["object_name"] == "ComputedView"
+            )
+            self.assertIn("CROSS_DATABASE_DEPENDENCY", view_row["eligibility_reason"])
+            self.assertNotIn("OtherDb", view_row["eligibility_reason"])
+
+            full_run = SequentialRun(Settings(
+                server="sql01", databases=("School",),
+                output_root=Path(directory) / "full-output",
+                discovery_mode="full-readonly", sample_tables=False,
+                sample_views=True,
+            ), "School")
+            full_run.data = run.data
+            full_run.fetch_dynamic = MagicMock(
+                side_effect=AssertionError("unsafe full sample reached driver boundary"),
+            )
+            full_run.prompt08_samples()
+            full_run.fetch_dynamic.assert_not_called()
+            full_view_row = next(
+                row for row in full_run.data["sample_index"]
+                if row["object_name"] == "ComputedView"
+            )
+            self.assertIn(
+                "CROSS_DATABASE_DEPENDENCY",
+                full_view_row["eligibility_reason"],
+            )
+
+    def test_complete_local_computed_chain_is_allowed(self):
+        decision = self.decide(
+            schema_name="reporting", object_name="ComputedView", object_id=10,
+            object_type="VIEW",
+            views=({
+                "schema_name": "reporting", "object_name": "ComputedView",
+                "object_id": 10, "object_type": "VIEW",
+                "definition_available": True,
+                "definition_sanitized": "SELECT DerivedValue FROM dbo.BaseTable",
+            },),
+            tables=(
+                {"schema_name": "dbo", "object_name": "BaseTable", "object_id": 20, "object_type": "USER_TABLE"},
+                {"schema_name": "dbo", "object_name": "Lookup", "object_id": 40, "object_type": "USER_TABLE"},
+            ),
+            functions=({
+                "schema_name": "dbo", "object_name": "LocalFn", "object_id": 30,
+                "object_type": "SQL_SCALAR_FUNCTION", "definition_available": True,
+                "definition_sanitized": "RETURN (SELECT Value FROM dbo.Lookup)",
+            },),
+            columns=(
+                {"schema_name": "reporting", "object_name": "ComputedView", "object_id": 10, "column_name": "DerivedValue", "column_id": 1, "is_computed": False, "is_hidden": False},
+                {"schema_name": "dbo", "object_name": "BaseTable", "object_id": 20, "column_name": "DerivedValue", "column_id": 2, "is_computed": True, "is_hidden": False},
+                {"schema_name": "dbo", "object_name": "Lookup", "object_id": 40, "column_name": "Value", "column_id": 1, "is_computed": False, "is_hidden": False},
+            ),
+            dependencies=(
+                {"source_object_id": 10, "source_column_id": 1, "referenced_id": 20, "target_schema": "dbo", "target_object": "BaseTable", "target_column_id": 2},
+                {"source_object_id": 20, "source_column_id": 2, "referenced_id": 30, "target_schema": "dbo", "target_object": "LocalFn"},
+                {"source_object_id": 30, "referenced_id": 40, "target_schema": "dbo", "target_object": "Lookup", "target_column_id": 1},
+            ),
+            proof_context=DataReadProofContext(
+                "BOUNDED_SAMPLE", projected_columns=("DerivedValue",),
+            ),
         )
         self.assertTrue(decision.allowed)
 
@@ -253,8 +523,8 @@ class RecursiveReadSafetyTests(unittest.TestCase):
                 sample_tables=True,
             ), "School")
             columns = [
-                {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "object_id": 1, "column_name": "SchoolId", "column_id": 1, "data_type": "int"},
-                {"schema_name": "dbo", "object_name": "School", "object_type": "USER_TABLE", "object_id": 2, "column_name": "SchoolId", "column_id": 1, "data_type": "int"},
+                {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "object_id": 1, "column_name": "SchoolId", "column_id": 1, "data_type": "int", "is_computed": False, "is_hidden": False},
+                {"schema_name": "dbo", "object_name": "School", "object_type": "USER_TABLE", "object_id": 2, "column_name": "SchoolId", "column_id": 1, "data_type": "int", "is_computed": False, "is_hidden": False},
             ]
             run.data = {
                 "columns": columns[:1],
@@ -262,7 +532,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
                 "table_sizes": [{"schema_name": "dbo", "object_name": "Student", "row_count": 1}],
                 "primary_keys": [], "foreign_keys": [], "indexes": [],
                 "extended_properties": [], "dependencies": [], "synonyms": [],
-                "external_tables": [],
+                "views": [], "functions": [], "external_tables": [],
                 "security_predicates": [{"target_object_id": 1, "is_enabled": True}],
             }
             run.fetch_dynamic = MagicMock(side_effect=AssertionError("RLS table queried"))

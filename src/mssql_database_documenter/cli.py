@@ -7,6 +7,7 @@ import json
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import sys
 
+from . import __version__
 from .config import ConfigurationError, Settings
 from .mode_policy import resolve_mode_policy
 from .programmable_queries import PROGRAMMABLE_QUERIES, SQL_AGENT_QUERY
@@ -61,6 +62,7 @@ def _operation_result(stage: str, roots: list[Path]) -> dict[str, object]:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mssql-documenter")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--env-file", type=Path, default=Path(".env"))
     parser.add_argument("--database", help="Process one exact database identity from the configured allowlist")
     parser.add_argument("--mode", choices=("metadata", "metadata+logic", "safe-profile", "full-readonly"), help="Override DISCOVERY_MODE for this run")

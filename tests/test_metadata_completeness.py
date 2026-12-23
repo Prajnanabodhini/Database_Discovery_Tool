@@ -72,6 +72,7 @@ class MetadataCompletenessTests(unittest.TestCase):
             (
                 "server_name", "database_name", "target_object_id",
                 "target_schema", "target_object", "policy_object_id",
+                "policy_schema", "policy_name",
                 "predicate_id", "predicate_type", "operation_desc",
                 "is_enabled",
             ),
@@ -125,6 +126,7 @@ class MetadataCompletenessTests(unittest.TestCase):
                         "server_name": "[SANITIZED]", "database_name": "SchoolERP",
                         "target_object_id": 1, "target_schema": "dbo",
                         "target_object": "Student", "policy_object_id": 8,
+                        "policy_schema": "security", "policy_name": "StudentFilterPolicy",
                         "predicate_id": 2, "predicate_type": "FILTER",
                         "operation_desc": "ALL", "is_enabled": 0,
                     }]
@@ -149,6 +151,7 @@ class MetadataCompletenessTests(unittest.TestCase):
                     "server_name": "[SANITIZED]", "database_name": "SchoolERP",
                     "target_object_id": 1, "target_schema": "dbo",
                     "target_object": "Student", "policy_object_id": 8,
+                    "policy_schema": "security", "policy_name": "StudentFilterPolicy",
                     "predicate_id": 2, "predicate_type": "FILTER",
                     "operation_desc": "ALL", "is_enabled": 0,
                 }],

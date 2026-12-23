@@ -9,6 +9,71 @@ from typing import Any
 from ..redaction import redact_text
 
 
+DEFINITION_FINGERPRINT_SCHEME = "sql-definition-exact-v1"
+DEFINITION_FINGERPRINT_ALGORITHM = "SHA-256"
+DEFINITION_FINGERPRINT_ENCODING = "UTF-8"
+DEFINITION_FINGERPRINT_LINE_ENDINGS = "PRESERVED"
+DEFINITION_FINGERPRINT_PROVENANCE = "SQL_SERVER_SYS_SQL_MODULES_DEFINITION"
+DEFINITION_FINGERPRINT_DOMAIN = b"SchoolERP MSSQL definition fingerprint\x00v1\x00"
+DEFINITION_FINGERPRINT_COLUMNS = (
+    "definition_available",
+    "definition_status",
+    "definition_reason",
+    "definition_sha256",
+    "definition_fingerprint_scheme",
+    "definition_fingerprint_algorithm",
+    "definition_fingerprint_encoding",
+    "definition_fingerprint_line_endings",
+    "definition_fingerprint_provenance",
+    "definition_sanitized",
+)
+
+
+def definition_fingerprint(text: str) -> str:
+    """Fingerprint the exact captured Unicode text with a versioned domain separator."""
+    payload = DEFINITION_FINGERPRINT_DOMAIN + text.encode("utf-8", errors="strict")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def definition_fingerprint_evidence(row: dict[str, Any]) -> dict[str, Any]:
+    """Validate persisted fingerprint metadata without trusting sanitized SQL text."""
+    scheme = str(row.get("definition_fingerprint_scheme") or "")
+    algorithm = str(row.get("definition_fingerprint_algorithm") or "")
+    encoding = str(row.get("definition_fingerprint_encoding") or "")
+    line_endings = str(row.get("definition_fingerprint_line_endings") or "")
+    provenance = str(row.get("definition_fingerprint_provenance") or "")
+    status = str(row.get("definition_status") or "").upper()
+    digest = str(row.get("definition_sha256") or "")
+    details = {
+        "scheme": scheme or "UNKNOWN",
+        "algorithm": algorithm or "UNKNOWN",
+        "encoding": encoding or "UNKNOWN",
+        "line_endings": line_endings or "UNKNOWN",
+        "provenance": provenance or "UNKNOWN",
+        "definition_status": status or "UNKNOWN",
+        "reason": str(row.get("definition_reason") or ""),
+        "digest_present": bool(digest),
+    }
+    if not scheme:
+        return {**details, "state": "LEGACY_UNVERSIONED", "comparable": False, "reason": "The definition hash has no versioned fingerprint scheme."}
+    expected = {
+        "scheme": (scheme, DEFINITION_FINGERPRINT_SCHEME),
+        "algorithm": (algorithm, DEFINITION_FINGERPRINT_ALGORITHM),
+        "encoding": (encoding, DEFINITION_FINGERPRINT_ENCODING),
+        "line_endings": (line_endings, DEFINITION_FINGERPRINT_LINE_ENDINGS),
+        "provenance": (provenance, DEFINITION_FINGERPRINT_PROVENANCE),
+    }
+    mismatched = [name for name, (actual, wanted) in expected.items() if actual != wanted]
+    if mismatched:
+        return {**details, "state": "UNSUPPORTED_CONTRACT", "comparable": False, "reason": f"Unsupported or mismatched fingerprint contract: {', '.join(mismatched)}."}
+    if status not in {"AVAILABLE", "AVAILABLE_EMPTY"}:
+        state = status if status in {"UNAVAILABLE", "INVALID_CAPTURE"} else "INVALID_STATUS"
+        return {**details, "state": state, "comparable": False, "reason": details["reason"] or "No reliable captured definition fingerprint is available."}
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return {**details, "state": "MALFORMED_DIGEST", "comparable": False, "reason": "The versioned definition fingerprint is missing or malformed."}
+    return {**details, "state": "RELIABLE", "comparable": True, "reason": "Exact captured definition fingerprint is reliable."}
+
+
 def sanitized_external_server(value: Any) -> str:
     text = str(value or "")
     if not text:
@@ -115,7 +180,6 @@ def static_column_references(
 def static_definition(row: dict[str, Any]) -> dict[str, Any]:
     definition = row.pop("definition", None)
     text = "" if definition is None else str(definition)
-    normalized = re.sub(r"\s+", " ", text).strip().lower()
     sanitized = redact_text(text)
     sanitized = re.sub(
         r"(?i)(password|passwd|pwd|secret|token|api.?key)\s*=\s*N?'[^']*'",
@@ -123,9 +187,30 @@ def static_definition(row: dict[str, Any]) -> dict[str, Any]:
         sanitized,
     )
     upper = text.upper()
+    available = definition is not None
+    if not available:
+        status = "UNAVAILABLE"
+        reason = "SQL Server returned no definition text; encryption, permissions, or absence may be the cause."
+        digest = ""
+    else:
+        try:
+            digest = definition_fingerprint(text)
+            status = "AVAILABLE" if text else "AVAILABLE_EMPTY"
+            reason = "Exact captured definition text fingerprinted in memory." if text else "An exact empty definition was captured and fingerprinted distinctly from unavailable evidence."
+        except UnicodeEncodeError:
+            digest = ""
+            status = "INVALID_CAPTURE"
+            reason = "Captured definition could not be encoded under the versioned UTF-8 contract."
     row.update({
-        "definition_available": bool(text),
-        "definition_sha256": hashlib.sha256(normalized.encode("utf-8")).hexdigest() if text else "",
+        "definition_available": available,
+        "definition_status": status,
+        "definition_reason": reason,
+        "definition_sha256": digest,
+        "definition_fingerprint_scheme": DEFINITION_FINGERPRINT_SCHEME,
+        "definition_fingerprint_algorithm": DEFINITION_FINGERPRINT_ALGORITHM,
+        "definition_fingerprint_encoding": DEFINITION_FINGERPRINT_ENCODING,
+        "definition_fingerprint_line_endings": DEFINITION_FINGERPRINT_LINE_ENDINGS,
+        "definition_fingerprint_provenance": DEFINITION_FINGERPRINT_PROVENANCE,
         "definition_sanitized": sanitized,
         "dynamic_sql_present": bool(re.search(r"\bSP_EXECUTESQL\b|\bEXEC\s*\(|\bEXECUTE\s*\(", upper)),
         "temp_table_present": "#" in text,
