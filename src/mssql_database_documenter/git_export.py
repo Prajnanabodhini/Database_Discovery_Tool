@@ -160,6 +160,29 @@ def _unique_identity_rows(path: Path) -> dict[tuple[str, str, str], dict[str, st
     return result
 
 
+def _distribution_rows(path: Path) -> list[tuple[tuple[str, str, str], dict[str, str]]]:
+    """Load distribution rows without treating repeated column identities as ambiguous.
+
+    LOW_CARDINALITY_VALUES intentionally contains one row per observed value, so a
+    column identity can occur many times.  The identity still has to be complete and
+    every row is validated against the unique profile evidence by the caller.
+    """
+    if not path.is_file():
+        return []
+    fields, rows = _strict_csv_rows(path)
+    if not rows:
+        return []
+    if not {"schema_name", "object_name", "column_name"}.issubset(fields):
+        raise GitExportError(f"Contracted publication CSV is invalid: {path.name}")
+    result: list[tuple[tuple[str, str, str], dict[str, str]]] = []
+    for row in rows:
+        identity = _profile_identity(row)
+        if not all(identity):
+            raise GitExportError(f"Source profile identity is missing or ambiguous: {path.name}")
+        result.append((identity, row))
+    return result
+
+
 def _profile_publication_evidence(run_root: Path) -> dict[tuple[str, str, str], dict[str, object]]:
     profile_path = run_root / "13_Data_Profiling" / "COLUMN_PROFILE.csv"
     profiles = _unique_identity_rows(profile_path)
@@ -220,10 +243,10 @@ def _profile_publication_evidence(run_root: Path) -> dict[tuple[str, str, str], 
             "extrema_status": str(profile.get("extrema_status") or ""),
             "typed_provenance_valid": typed_provenance_valid,
         }
-    low_rows = _unique_identity_rows(
+    low_rows = _distribution_rows(
         run_root / "13_Data_Profiling" / "LOW_CARDINALITY_VALUES.csv"
     )
-    for identity, row in low_rows.items():
+    for identity, row in low_rows:
         proof = evidence.get(identity)
         if proof is None or str(row.get("sensitivity_category") or proof["category"]) != proof["category"]:
             raise GitExportError("Distribution identity or classification conflicts with profile evidence")

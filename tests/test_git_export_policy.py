@@ -1111,6 +1111,36 @@ class TypedPublicationContractTests(unittest.TestCase):
             self.assertEqual({row["column_name"]: row["value"] for row in low}["IntNegative"], "'-1")
             self.assertTrue(audit_run_evidence(exported, require_git_export_policy=True).passed)
 
+    def test_distribution_allows_multiple_values_for_one_proven_column(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            run = typed_profile_run(base, [{
+                "column_name": "RepeatedDistributionIdentity",
+                "base_type": "int",
+                "precision": 10,
+                "minimum_value": "-1",
+                "maximum_value": "0",
+                "serialization": "EXACT_INTEGER_TEXT",
+                "distribution_value": "-1",
+            }])
+            path = run / "13_Data_Profiling" / "LOW_CARDINALITY_VALUES.csv"
+            rows = read_csv_rows(path)
+            rows.append({**rows[0], "value": "0", "value_count": "6", "value_percent": "60"})
+            write_csv(path, tuple(rows[0]), rows)
+            finalize_source_run(run)
+
+            exported = create_git_export(
+                run, output_root=base / "output", git_export_root=base / "git"
+            )
+
+            published = read_csv_rows(
+                exported / "13_Data_Profiling" / "LOW_CARDINALITY_VALUES.csv"
+            )
+            self.assertEqual([row["value"] for row in published], ["'-1", "0"])
+            self.assertTrue(
+                audit_run_evidence(exported, require_git_export_policy=True).passed
+            )
+
     def test_malformed_typed_extrema_and_distribution_are_masked_without_canary(self) -> None:
         canary = "Synthetic Typed Canary Person 7319"
         cases = [
