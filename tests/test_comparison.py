@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from coverage_test_support import produced_run
 from mssql_database_documenter.comparison import (
     _read_rows,
     compare_rows,
@@ -119,6 +120,7 @@ def write_profile_contract(root: Path, rows: list[dict[str, object]]) -> None:
     manifest_path = root / "00_Run_Metadata" / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["stages"] = [{"prompt": "07", "stage": "column_profile", "status": "PASS"}]
+    manifest["configuration"]["discovery_mode"] = "safe-profile"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     summary_path = root / "00_Run_Metadata" / "run_summary.json"
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
@@ -191,6 +193,10 @@ class ComparisonTests(unittest.TestCase):
                 "visibility_scope": "scope:test",
             }
             for root in (first, second):
+                manifest_path = root / "00_Run_Metadata" / "manifest.json"
+                manifest = json.loads(manifest_path.read_bytes())
+                manifest["stages"] = [{"stage": "metadata", "status": "PASS"}]
+                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
                 (root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").write_text(
                     json.dumps({
                         "schema_version": SCHEMA_VERSION,
@@ -205,7 +211,8 @@ class ComparisonTests(unittest.TestCase):
                 load_run(first), load_run(second),
             ])["categories"]["row_level_security_read_safety"]
 
-            self.assertEqual(category["status"], "AVAILABLE")
+            self.assertEqual(category["status"], "NOT_COMPARABLE")
+            self.assertFalse(category["availability_evidence"]["A"]["absence_supported"])
             self.assertEqual(category["count"], 1)
             row = category["rows"][0]
             self.assertEqual(row["status"], "CHANGED")
@@ -397,11 +404,10 @@ class ComparisonTests(unittest.TestCase):
                 ("2", 120, "SELECT 2"),
                 ("3", 100, "SELECT 1"),
             ):
-                run = write_run(base / "runs", run_id, "School")
-                write_csv(run, "09_Stored_Procedures/STORED_PROCEDURE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "LoadStudents", **static_definition({"definition": definition})}])
-                metrics = run / "02_Server_Database" / "DATABASE_SUMMARY_METRICS.json"
-                metrics.parent.mkdir(parents=True, exist_ok=True)
-                metrics.write_text(json.dumps({"student_count": count}), encoding="utf-8")
+                run = produced_run(
+                    base / "runs", int(run_id), "School",
+                    procedures=(("LoadStudents", definition),), metrics={"student_count": count},
+                )
                 runs.append(load_run(run))
             result = compare_run_paths(runs)
             result["warnings"].append("Review comparison evidence carefully.")
@@ -451,17 +457,12 @@ class ComparisonTests(unittest.TestCase):
     def test_persisted_complete_empty_category_supports_genuine_added(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            first = write_run(base, "1", "School")
-            second = write_run(base, "2", "School")
-            write_csv(first, "04_Tables/TABLE_CATALOGUE.csv", [], ["schema_name", "object_name", "temporal_type_desc", "is_memory_optimized", "inferred_category"])
-            write_csv(second, "04_Tables/TABLE_CATALOGUE.csv", [{"schema_name": "dbo", "object_name": "T", "temporal_type_desc": "NON_TEMPORAL_TABLE", "is_memory_optimized": "0", "inferred_category": "CORE"}])
-            complete_empty = {"state": "AVAILABLE_COMPLETE", "reason": "metadata stage passed", "provenance": "test", "artifact_present": True, "absence_supported": True, "observed_supported": True, "visibility_scope": "scope:test"}
-            complete_rows = {**complete_empty, "reason": "metadata stage passed with one row"}
-            for root, entry in ((first, complete_empty), (second, complete_rows)):
-                (root / "00_Run_Metadata" / "EVIDENCE_AVAILABILITY.json").write_text(json.dumps({"schema_version": SCHEMA_VERSION, "categories": {"tables": entry}}), encoding="utf-8")
-
+            first = produced_run(base, 1, "School")
+            second = produced_run(base, 2, "School", views=(("NewView", "SELECT 1"),))
             result = compare_run_paths([load_run(first), load_run(second)])
-            self.assertEqual(result["categories"]["tables"]["rows"][0]["status"], "ADDED")
+            row = result["categories"]["views"]["rows"][0]
+            self.assertEqual(row["status"], "ADDED")
+            self.assertEqual(row["pair_availability"]["A_TO_B"]["absence_reason_code"], "CATALOGUE_QUERY_COMPLETE")
 
     def test_three_run_uncertainty_does_not_emit_false_timeline_events_or_deltas(self) -> None:
         rows = compare_rows(
@@ -542,8 +543,9 @@ class ComparisonTests(unittest.TestCase):
             result = compare_run_paths([load_run(legacy), load_run(native)])
             row = result["categories"]["column_profiles"]["rows"][0]
             self.assertEqual(row["status"], "NOT_COMPARABLE")
-            self.assertEqual(row["runs"]["A"]["minimum_value"], "[NOT_COMPARABLE_LEGACY_EXTREMA]")
-            self.assertEqual(row["runs"]["B"]["maximum_value"], "[NOT_COMPARABLE_LEGACY_EXTREMA]")
+            self.assertIsNone(row["runs"]["A"])
+            self.assertIsNone(row["runs"]["B"])
+            self.assertFalse(row["field_comparisons"]["A_TO_B"]["minimum_value"]["comparable"])
             self.assertIn("legacy lexical/unknown", " ".join(result["warnings"]))
 
     def test_native_v1_extrema_changes_remain_comparable(self) -> None:

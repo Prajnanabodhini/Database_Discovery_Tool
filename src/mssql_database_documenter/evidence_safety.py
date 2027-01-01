@@ -9,16 +9,24 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import math
+from itertools import chain
 from pathlib import Path
 import re
 from typing import Iterable, Mapping
 
+from .csv_contract import CSV_REPRESENTATION, CsvContractError, needs_encoding, read_table
+from .publication_review import (
+    PROFILE_VALUE_FIELDS, REVIEW_VERSION, PublicationReview, exact_identity, has_exact_text_proof,
+)
 from .inventory import safe_path_component
+from .artifact_access import ArtifactAccessError
+from .run_admission import FrozenTree, snapshot_tree, verify_run_inventory
 from .path_safety import is_reparse_point
+from .profiling.extrema import TEXT_TYPES
 from .profiling.sensitivity import SENSITIVE_CATEGORIES, classify_sensitivity
 from .publication_contract import (
     PUBLICATION_CONTRACT_VERSION, PUBLICATION_CSV_COLUMNS, expected_export_paths,
-    is_sample_payload, normalized_path, render_publication_readme,
+    is_sample_payload, normalized_path, publication_classification_marker, render_publication_readme,
     render_structure_summary, TYPED_PROFILE_VALUE_CONTRACT_VERSION,
     TYPED_PROFILE_PROVENANCE_VERSION, TYPED_PROFILE_VALUE_SPECS,
 )
@@ -34,7 +42,6 @@ VALID_GIT_PROFILE_POLICIES = frozenset({"mask_unknown_text", "aggregate_only"})
 VALID_GIT_SAMPLE_POLICIES = frozenset({"exclude", "masked_only"})
 VALID_SAMPLE_CATEGORIES = frozenset({*SENSITIVE_CATEGORIES, "Unknown", "Non-sensitive"})
 BINARY_PROFILE_TYPES = frozenset({"binary", "image", "rowversion", "timestamp", "varbinary"})
-FORMULA_PREFIX = re.compile(r"^[\s\x00-\x1f]*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,13 +79,6 @@ def is_safely_masked(value: object, category: str) -> bool:
     return text == "[REDACTED]" or bool(MASKED_TOKEN.fullmatch(text)) or bool(PUBLICATION_MASKED_TOKEN.fullmatch(text))
 
 
-def _read_csv(path: Path) -> list[dict[str, str]]:
-    if not path.is_file():
-        return []
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle))
-
-
 def _identity(row: dict[str, str]) -> tuple[str, str, str]:
     return (
         str(row.get("schema_name") or "").casefold(),
@@ -91,33 +91,29 @@ _VERIFIER_INTEGER = re.compile(r"0|-?[1-9][0-9]*")
 _VERIFIER_DECIMAL = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 
 
-def _verifier_decode_typed_cell(value: object) -> str:
-    text = "" if value is None else str(value)
-    if text.startswith("'"):
-        candidate = FORMULA_PREFIX.sub("", text[1:], count=1)
-        if candidate.startswith(("=", "+", "-", "@")):
-            return text[1:]
-    return text
-
-
 def _verifier_fraction_digits(text: str) -> int:
     return len(text.rsplit(".", 1)[1]) if "." in text else 0
 
 
 def _verifier_typed_value_is_admissible(
-    value: object, proof: Mapping[str, object],
+    value: str, proof: Mapping[str, object], row: Mapping[str, str], field: str,
 ) -> bool:
     """Independently validate the staged lexical value against staged proof bytes."""
     if not proof.get("typed_provenance_valid"):
         return False
-    if proof.get("extrema_status") == "NO_NON_NULL_VALUES":
+    if proof.get("extrema_status") != "AVAILABLE":
         return False
-    text = _verifier_decode_typed_cell(value)
+    marker = "value_truncated" if field == "value" else "extrema_truncated"
+    if row.get(marker, "").casefold() != "false":
+        return False
+    text = value
     base_type = str(proof.get("base_type") or "")
     spec = TYPED_PROFILE_VALUE_SPECS.get(base_type)
-    if spec is None or not text or len(text) > 128:
+    if spec is None or not text:
         return False
     family = str(spec["family"])
+    if family != "text" and len(text) > 128:
+        return False
     try:
         if family == "bit":
             return text in {"0", "1"}
@@ -143,6 +139,8 @@ def _verifier_typed_value_is_admissible(
             if not math.isfinite(number) or repr(number) != text:
                 return False
             return abs(number) <= (3.4028235e38 if family == "real" else 1.7976931348623157e308)
+        if family == "text":
+            return has_exact_text_proof(text, row, field)
         if family == "date":
             return date.fromisoformat(text).isoformat() == text
         if family == "time":
@@ -184,9 +182,32 @@ def audit_run_evidence(
     *,
     sensitive_values: Iterable[str] = (),
     require_git_export_policy: bool = False,
+    publication_source: FrozenTree | None = None,
+    publication_review: PublicationReview | None = None,
+    expected_publication_policies: tuple[str, str] | None = None,
 ) -> EvidenceSafetyAudit:
-    """Inspect a run without trusting its generated checklist or manifest claims."""
-    run_root = run_root.resolve()
+    """Inspect the same guarded bytes throughout the independent evidence audit."""
+    try:
+        if publication_source is not None:
+            verify_run_inventory(publication_source, require_proof=True)
+        with snapshot_tree(run_root) as source:
+            result = _audit_snapshot(
+                source.root, sensitive_values=sensitive_values,
+                require_git_export_policy=require_git_export_policy,
+                source_root=publication_source.root if publication_source is not None else None,
+                review=publication_review, expected_policies=expected_publication_policies,
+            )
+            source.verify_unchanged()
+            return result
+    except ArtifactAccessError as exc:
+        return EvidenceSafetyAudit(0, 0, 0, 0, {"guarded_source": False}, (str(exc),))
+
+
+def _audit_snapshot(
+    run_root: Path, *, sensitive_values: Iterable[str], require_git_export_policy: bool,
+    source_root: Path | None, review: PublicationReview | None,
+    expected_policies: tuple[str, str] | None,
+) -> EvidenceSafetyAudit:
     violations: list[str] = []
     files_scanned = 0
     needles = tuple(str(value) for value in sensitive_values if value and len(str(value)) >= 3)
@@ -210,6 +231,13 @@ def audit_run_evidence(
     sample_policy = str(git_policy.get("sample_policy") or "")
     if git_policy and sample_policy not in VALID_GIT_SAMPLE_POLICIES:
         violations.append("Git export sample policy is missing or invalid")
+    if expected_policies is not None and (sample_policy, profile_policy) != expected_policies:
+        violations.append("Staged publication policy differs from the selected policy")
+    if git_policy and git_policy.get("publication_review_version") != REVIEW_VERSION:
+        violations.append("Git export review contract version is missing or unsupported")
+    if review is not None and (source_root is None or not review.matches_source(source_root)):
+        violations.append("Publication review does not match the independently verified source")
+        review = None
     if git_policy and git_policy.get("source_evidence_mutated") is not False:
         violations.append("Git export policy does not affirm source evidence mutated = false")
     if git_policy and str(git_policy.get("publication_contract_version") or "") != PUBLICATION_CONTRACT_VERSION:
@@ -220,6 +248,21 @@ def audit_run_evidence(
         violations.append("Git export typed profile provenance version is missing or unsupported")
     if git_policy and git_policy.get("human_review_required_before_public_sharing") is not True:
         violations.append("Git export does not require human review before public sharing")
+
+    sheet_csv = git_policy.get("csv_representation") == CSV_REPRESENTATION
+    if (git_policy or require_git_export_policy) and not sheet_csv:
+        violations.append("Publication CSV representation is missing or unsupported")
+    invalid_csv: set[Path] = set()
+
+    def _read_csv(path: Path) -> list[dict[str, str]]:
+        if path in invalid_csv or not path.is_file():
+            return []
+        try:
+            return read_table(path, spreadsheet=sheet_csv)[1]
+        except (CsvContractError, csv.Error, OSError, UnicodeError):
+            violations.append(f"Invalid CSV contract: {path.relative_to(run_root).as_posix()}")
+            invalid_csv.add(path)
+            return []
 
     for path in run_root.rglob("*"):
         relative = path.relative_to(run_root)
@@ -241,21 +284,19 @@ def audit_run_evidence(
             violations.append(f"configured sensitive value found: {relative.as_posix()}")
         if redact_text(text, sensitive_values=needles) != text:
             violations.append(f"potential unredacted secret assignment found: {relative.as_posix()}")
-        if git_policy and path.suffix.casefold() == ".csv":
+        if path.suffix.casefold() == ".csv" and (git_policy or require_git_export_policy):
             try:
-                for row_number, row in enumerate(_read_csv(path), 2):
-                    for column, value in row.items():
-                        cell = str(value or "")
-                        candidate = FORMULA_PREFIX.sub("", cell, count=1)
-                        exact_neutralized = cell.startswith("'") and FORMULA_PREFIX.sub(
-                            "", cell[1:], count=1
-                        ).startswith(("=", "+", "-", "@"))
-                        if candidate.startswith(("=", "+", "-", "@")) and not exact_neutralized:
-                            violations.append(
-                                f"spreadsheet formula-like value in {relative.as_posix()} row {row_number}, column {column}"
-                            )
-            except (OSError, csv.Error):
-                violations.append(f"publication CSV is unreadable: {relative.as_posix()}")
+                fields, rows = read_table(path, spreadsheet=True)
+                if not fields:
+                    raise CsvContractError("CSV_INVALID_HEADER")
+                for value in chain(fields, (value for row in rows for value in row.values())):
+                    if any(needle.casefold() in value.casefold() for needle in needles) or redact_text(value, sensitive_values=needles) != value:
+                        violations.append(f"Unredacted sensitive CSV text: {relative.as_posix()}")
+                        break
+            except (CsvContractError, OSError, csv.Error, UnicodeError) as exc:
+                code = str(exc).partition(":")[0] if isinstance(exc, CsvContractError) else "CSV_MALFORMED"
+                violations.append(f"Publication CSV contract rejected {relative.as_posix()} ({code})")
+                invalid_csv.add(path)
 
     sensitivity_path = run_root / "13_Data_Profiling" / "SENSITIVITY_CLASSIFICATION.csv"
     sensitivity_rows = _read_csv(sensitivity_path)
@@ -285,6 +326,40 @@ def audit_run_evidence(
     checked = 0
     staged_profile_masks = 0
     staged_typed_proofs: dict[tuple[str, str, str], dict[str, object]] = {}
+    source_profile_values = 0
+    staged_profile_retained = 0
+    source_rows_by_path: dict[Path, list[dict[str, str]]] = {}
+    if git_policy and source_root is not None:
+        for relative in (
+            "05_Columns/COLUMN_CATALOGUE.csv",
+            "13_Data_Profiling/SENSITIVITY_CLASSIFICATION.csv",
+            "13_Data_Profiling/COLUMN_PROFILE.csv",
+            "13_Data_Profiling/LOW_CARDINALITY_VALUES.csv",
+        ):
+            staged_path = run_root / relative
+            original_path = source_root / relative
+            try:
+                original_rows = read_table(original_path)[1] if original_path.is_file() else []
+            except (CsvContractError, OSError, UnicodeError, csv.Error):
+                violations.append("Independent publication source CSV could not be read")
+                continue
+            original_rows_count = len(original_rows)
+            staged_rows = _read_csv(staged_path)
+            value_fields = PROFILE_VALUE_FIELDS.get(staged_path.name.casefold(), ())
+            if original_rows_count != len(staged_rows) or any(
+                value != (
+                    publication_classification_marker(original.get(key, ""))
+                    if key in {"evidence", "sensitivity_evidence"} else original.get(key)
+                )
+                for original, staged in zip(original_rows, staged_rows)
+                for key, value in staged.items() if key not in value_fields
+            ):
+                violations.append(f"Staged proof rows differ from the verified source in {staged_path.name}")
+            source_rows_by_path[staged_path] = original_rows
+            source_profile_values += sum(
+                bool(row.get(field))
+                for row in original_rows for field in PROFILE_VALUE_FIELDS.get(staged_path.name.casefold(), ())
+            )
     if git_policy:
         for identity, profile in profile_by_identity.items():
             column = columns_by_identity.get(identity)
@@ -297,7 +372,8 @@ def audit_run_evidence(
             category = str(classification.get("sensitivity_category") or "")
             spec = TYPED_PROFILE_VALUE_SPECS.get(base_type)
             coherent = bool(declared) and (
-                str(profile.get("data_type") or "").strip().casefold() == declared
+                exact_identity(column) == exact_identity(classification) == exact_identity(profile)
+                and str(profile.get("data_type") or "").strip().casefold() == declared
                 and str(classification.get("data_type") or declared).strip().casefold() == declared
                 and str(profile.get("sensitivity_category") or category) == category
             )
@@ -323,6 +399,8 @@ def audit_run_evidence(
                 "extrema_status": str(profile.get("extrema_status") or ""),
                 "typed_provenance_valid": coherent and bool(spec) and (
                     str(profile.get("profile_status") or "") == "PROFILED"
+                    and str(column.get("system_data_type") or "").strip().casefold() == base_type
+                    and str(classification.get("data_type") or "").strip().casefold() == declared
                     and str(profile.get("extrema_semantics") or "")
                     == str(spec.get("semantics", "NATIVE_SQL_ORDER"))
                     and str(profile.get("extrema_semantics_version") or "")
@@ -343,7 +421,10 @@ def audit_run_evidence(
             catalogued == "Non-sensitive"
             and staged_typed_proofs.get(identity, {}).get("reviewed_override_valid") is True
         ):
-            return catalogued
+            proof = staged_typed_proofs[identity]
+            values = values if str(proof.get("base_type")) in TEXT_TYPES else ()
+            detected = classify_sensitivity(str(row.get("column_name") or ""), values=values)
+            return detected.category if detected.category in SENSITIVE_CATEGORIES else catalogued
         stored = str(row.get("sensitivity_category") or catalogued)
         if stored in SENSITIVE_CATEGORIES:
             return stored
@@ -354,7 +435,7 @@ def audit_run_evidence(
         return detected.category if detected.category in SENSITIVE_CATEGORIES else stored
 
     def check_rows(path: Path, fields: tuple[str, ...], label: str) -> None:
-        nonlocal checked, staged_profile_masks
+        nonlocal checked, staged_profile_masks, staged_profile_retained
         rows = _read_csv(path)
         if rows and not classifications:
             violations.append(f"{label} exists without sensitivity classification")
@@ -385,15 +466,22 @@ def audit_run_evidence(
                     staged_profile_masks += 1
                 elif data_type in BINARY_PROFILE_TYPES:
                     violations.append(f"unredacted binary profile value in {label} row {row_number}, field {field}")
-                elif (
-                    proof.get("reviewed_override_valid") is True
-                    and data_type not in TYPED_PROFILE_VALUE_SPECS
-                ):
-                    continue
-                elif _verifier_typed_value_is_admissible(value, proof):
-                    continue
                 else:
-                    violations.append(f"unmasked or unproved typed profile value in {label} row {row_number}, field {field}")
+                    original_rows = source_rows_by_path.get(path, [])
+                    index = row_number - 2
+                    authorized = (
+                        review is not None and review.allows(row, field)
+                        and index < len(original_rows)
+                        and exact_identity(original_rows[index]) == exact_identity(row)
+                        and original_rows[index].get(field) == value
+                        and proof.get("reviewed_override_valid") is True
+                        and not needs_encoding(value)
+                        and _verifier_typed_value_is_admissible(value, proof, row, field)
+                    )
+                    if authorized:
+                        staged_profile_retained += 1
+                    else:
+                        violations.append(f"unmasked or unauthorized typed profile value in {label} row {row_number}, field {field}")
 
     def verify_git_policy_record() -> None:
         if not git_policy:
@@ -406,6 +494,18 @@ def audit_run_evidence(
             return
         if manifest.get("git_export") != git_policy:
             violations.append("Git export manifest policy does not match the independent policy record")
+        if manifest.get("publication_contract_version") != PUBLICATION_CONTRACT_VERSION:
+            violations.append("Publication manifest contract version is invalid")
+        configuration = manifest.get("configuration")
+        if not isinstance(configuration, dict) or (
+            configuration.get("git_export_sample_policy") != sample_policy
+            or configuration.get("git_export_profile_value_policy") != profile_policy
+        ):
+            violations.append("Publication manifest policy configuration is inconsistent")
+        if source_root is not None:
+            actual_source_digest = hashlib.sha256((source_root / "00_Run_Metadata" / "manifest.json").read_bytes()).hexdigest()
+            if manifest.get("source_manifest_sha256") != actual_source_digest:
+                violations.append("Publication manifest does not identify the verified source")
         if (
             str(manifest.get("typed_profile_provenance_version") or "")
             != TYPED_PROFILE_PROVENANCE_VERSION
@@ -423,15 +523,20 @@ def audit_run_evidence(
         try:
             recorded_masked = int(git_policy.get("profile_values_masked", -1))
             recorded_omitted = int(git_policy.get("profile_values_omitted", -1))
+            recorded_retained = int(git_policy.get("profile_values_retained", -1))
         except (TypeError, ValueError):
             violations.append("Git export profile-value counters are invalid")
             return
-        if recorded_masked < 0 or recorded_omitted < 0:
+        if min(recorded_masked, recorded_omitted, recorded_retained) < 0:
             violations.append("Git export profile-value counters are invalid")
+        if recorded_retained != staged_profile_retained:
+            violations.append("Git export retained value count does not match authorized staged bytes")
+        if source_root is not None and recorded_retained + recorded_masked + recorded_omitted != source_profile_values:
+            violations.append("Git export value counts do not reconcile with the verified source")
         if profile_policy == "mask_unknown_text" and recorded_masked != staged_profile_masks:
             violations.append("Git export masked profile-value count does not match staged evidence")
         if profile_policy == "aggregate_only" and (
-            recorded_masked != 0 or git_policy.get("profile_value_fields_withheld") is not True
+            recorded_masked != 0 or recorded_retained != 0 or git_policy.get("profile_value_fields_withheld") is not True
             or not git_policy.get("withheld_profile_fields")
         ):
             violations.append("Git export aggregate-only policy marker or masked counter is inaccurate")
@@ -536,6 +641,8 @@ def audit_run_evidence(
 
         if transformation_total("profile_values_masked") != recorded_masked:
             violations.append("Publication per-artifact masked profile-value counts do not reconcile")
+        if transformation_total("profile_values_retained") != recorded_retained:
+            violations.append("Publication per-artifact retained profile-value counts do not reconcile")
         if transformation_total("profile_values_omitted") != recorded_omitted:
             violations.append("Publication per-artifact omitted profile-value counts do not reconcile")
         sample_transforms = [
@@ -604,11 +711,8 @@ def audit_run_evidence(
             path = run_root / relative
             if path.is_file():
                 try:
-                    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-                        reader = csv.DictReader(handle, strict=True)
-                        fields = tuple(reader.fieldnames or ())
-                        rows = list(reader)
-                except (OSError, UnicodeError, csv.Error):
+                    fields, rows = read_table(path, spreadsheet=True)
+                except (CsvContractError, OSError, UnicodeError, csv.Error):
                     fields, rows = (), []
                 if (
                     not fields or any(not field or field not in allowed_columns for field in fields)
@@ -627,6 +731,10 @@ def audit_run_evidence(
                 ):
                     violations.append(f"publication transformation record does not match staged bytes: {relative}")
 
+        if manifest.get("publication_review_version") != REVIEW_VERSION:
+            violations.append("Publication manifest review contract version is invalid")
+        if manifest.get("csv_representation") != CSV_REPRESENTATION:
+            violations.append("Publication manifest CSV representation is missing or inconsistent")
         manifest_files = manifest.get("files")
         manifest_names = [str(item) for item in manifest_files] if isinstance(manifest_files, list) and all(isinstance(item, str) for item in manifest_files) else []
         manifest_keys = [item.casefold() for item in manifest_names]
@@ -669,9 +777,17 @@ def audit_run_evidence(
 
         readme_path = run_root / "99_Git_Handoff" / "PUBLICATION_README.md"
         summary_path = run_root / "99_Git_Handoff" / "STRUCTURE_SUMMARY.md"
-        if not readme_path.is_file() or readme_path.read_text(encoding="utf-8") != render_publication_readme(git_policy):
+        try:
+            readme_matches = readme_path.is_file() and readme_path.read_text(encoding="utf-8") == render_publication_readme(git_policy)
+        except (OSError, UnicodeError, TypeError, ValueError):
+            readme_matches = False
+        if not readme_matches:
             violations.append("Publication README provenance/content is invalid")
-        if not summary_path.is_file() or summary_path.read_text(encoding="utf-8") != render_structure_summary(run_root):
+        try:
+            summary_matches = summary_path.is_file() and summary_path.read_text(encoding="utf-8") == render_structure_summary(run_root, git_policy)
+        except (csv.Error, OSError, UnicodeError, TypeError, ValueError):
+            summary_matches = False
+        if not summary_matches:
             violations.append("Publication structural summary provenance/content is invalid")
 
         payloads = [path for path in run_root.rglob("*.csv") if is_sample_payload(path.relative_to(run_root))]
@@ -723,17 +839,10 @@ def audit_run_evidence(
             violations.append("Masked-only sample payload inventory does not match staged files")
         for sample_path in payloads:
             try:
-                with sample_path.open("r", encoding="utf-8-sig", newline="") as handle:
-                    reader = csv.DictReader(handle, strict=True)
-                    fieldnames = tuple(reader.fieldnames or ())
-                    if (
-                        not fieldnames or any(not field for field in fieldnames)
-                        or len({field.casefold() for field in fieldnames}) != len(fieldnames)
-                    ):
-                        violations.append(f"masked-only sample has invalid or duplicate headers: {sample_path.name}")
-                        continue
-                    rows = list(reader)
-            except (OSError, csv.Error, UnicodeError):
+                fieldnames, rows = read_table(sample_path, spreadsheet=True)
+                if not fieldnames:
+                    raise CsvContractError("CSV_INVALID_HEADER")
+            except (CsvContractError, OSError, csv.Error, UnicodeError):
                 violations.append(f"masked-only sample is malformed: {sample_path.name}")
                 continue
             for row_number, row in enumerate(rows, 2):

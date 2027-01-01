@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from ..agent_evidence import AGENT_EVIDENCE_SCHEMA
 from ..contracts import EVIDENCE_CLASSES
 from ..runtime import object_key as _object_key, write_csv as _csv, write_markdown as _md
 
@@ -55,7 +56,10 @@ class AnalysisStagesMixin:
         for error in self.errors:
             add("Medium", "Access or Discovery Limitation", f"{error.get('schema_name')}.{error.get('object_name')}".strip("."), str(error.get("impact") or "Evidence unavailable"), "FACT", str(error.get("sanitized_message") or ""))
         self.data["risks"] = risks
-        _csv(self.artifact("RISK_AND_UNCERTAINTY_REGISTER.csv"), tuple(risks[0]) if risks else ("severity", "category", "object_context", "observation", "evidence_type", "uncertainty"), risks)
+        risk_headers = ("severity", "category", "object_context", "observation", "evidence_type", "uncertainty", "agent_evidence_schema")
+        _csv(self.artifact("RISK_AND_UNCERTAINTY_REGISTER.csv"), risk_headers, [
+            {**row, "agent_evidence_schema": AGENT_EVIDENCE_SCHEMA} for row in risks
+        ])
         _md(self.artifact("DATA_QUALITY_SUMMARY.md"), f"# Data Quality Summary\n\n- Tables without declared primary keys: {len(missing)}\n- Declared foreign-key rows: {len(self.data.get('foreign_keys', []))}\n- Profile observations recorded: {sum(1 for row in self.data.get('column_profile', []) if row.get('profile_status') == 'PROFILED')}\n- Orphan analyses with unmatched rows: {sum(int(row.get('orphan_rows') or 0) > 0 for row in self.data.get('orphan_analysis', []))}\n- Disabled/untrusted FK rows: {sum(bool(row.get('is_disabled') or row.get('is_not_trusted')) for row in self.data.get('foreign_keys', []))}\n- Dynamic-SQL objects: {sum(bool(row.get('dynamic_sql_present')) for category in ('views', 'procedures', 'functions', 'triggers') for row in self.data.get(category, []))}\n- Risk-register entries: {len(risks)}\n\nSeverity is cautious; semantic meaning remains unknown unless explicitly documented. Duplicate-key and semantic range conclusions require declared/candidate key evidence and are not guessed from names alone.")
 
     def prompt13_classification(self) -> None:

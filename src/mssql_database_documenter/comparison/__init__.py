@@ -1,5 +1,7 @@
 """Two/three-run comparison services plus v2 compatibility exports."""
 
+from pathlib import Path
+
 from .engine import compare_run_paths, summarize_rows
 from .exporters import export_comparison
 from .loaders import RunSnapshot, load_run
@@ -10,7 +12,7 @@ from .diff import compare_rows, row_matches_status, row_status_tokens
 
 def write_database_comparison(output_root, runs):
     """Compatibility wrapper for the earlier two-database comparison API."""
-    snapshots = [load_run(path, label=database) for database, path in runs.items()]
+    snapshots = [RunSnapshot(database, Path(path), "output", {}, {}) for database, path in runs.items()]
     result = compare_run_paths(snapshots)
     export_comparison(result, output_root, fixed_names=True)
     return result

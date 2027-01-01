@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sign in · MSSQL Documenter</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <script defer src="{{ url_for('static', filename='js/session.js') }}"></script>
+</head>
+<body>
+  <main class="shell">
+    <section class="panel">
+      <h1>Sign in to MSSQL Documenter</h1>
+      <p>Enter the sign-in code from the dashboard launcher console.</p>
+      <form method="post" action="{{ url_for('operator.login') }}"
+            data-operator-form data-success="{{ url_for('pages.dashboard') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="sign-in-code">Sign-in code</label>
+        <input id="sign-in-code" type="password" name="code" required maxlength="128"
+               autocomplete="off" spellcheck="false">
+        <button type="submit">Sign in</button>
+        <p role="alert" data-operator-error{% if not sign_in_failed %} hidden{% endif %}>
+          Sign-in failed. Check the code and open the address shown by the launcher.
+        </p>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

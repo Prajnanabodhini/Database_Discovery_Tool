@@ -8,12 +8,13 @@ From the project directory in PowerShell:
 py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -e ".[test]"
-Copy-Item .env.example .env
+if (-not (Test-Path -LiteralPath '.env')) { Copy-Item .env.example .env }
 ```
 
 For first validation, set `MSSQL_DATABASE` to one explicitly approved database and
-leave `MSSQL_DATABASES` empty. Configure either Windows trusted authentication or
-both SQL-authentication fields—never both authentication methods.
+leave `MSSQL_DATABASES` empty. Configure either Windows integrated authentication
+or SQL authentication. Configure the [authenticated SQL Server transport](#authenticated-sql-server-transport)
+before authorizing a live connection check.
 
 Launch the dashboard:
 
@@ -21,24 +22,54 @@ Launch the dashboard:
 .\.venv\Scripts\python.exe main.py
 ```
 
-The browser opens `http://127.0.0.1:8765/` by default. The application rejects a
-non-loopback `WEB_HOST`; do not expose it to a network interface without a separate
-security review.
+Launch from an interactive console under the trusted workstation account. This local
+trust boundary includes that OS account and its administrators. The launcher opens a unique
+localhost address and shows a random code only in that console. With `--no-browser`, use the address
+from the same console. Enter the code in the browser's sign-in form. Keep the code in the console
+and sign-in form. Use a browser that resolves the launch's `.localhost` address locally.
 
-## Current v3.1.3 remediation candidate status
+The launch code expires eight hours after startup or when the process ends. The browser session
+expires after 30 minutes without authenticated requests or eight hours after sign-in. **Sign out**
+revokes it immediately. Signing in again with a valid launch code replaces the previous browser
+session. You can recover the current job after signing in again. Cached comparison results belong
+to the browser session that created them. Sign-out leaves authorized work already in progress to
+finish. Use **Cancel** while signed in if work should stop at the next safe stage boundary. Restart
+from the console to get a new address and code once the launch code expires.
 
-The current authorized source target is v3.1.3, package version `0.3.3`. A version
-label is not a release decision. Prompts 11-17 still own the complete offline suite,
-exact-SHA Windows CI, separately authorized DB1/DB2 checks, approved private offline
-smoke and final freeze decision. Do not infer authorization to connect, merge, tag,
-release, deploy, publish evidence or schedule a production window.
+The application rejects a non-loopback `WEB_HOST`. The default bind remains `127.0.0.1:8765`.
+For this workstation workflow, do not expose it to a network interface.
 
-The earlier 113 v3.1.2 PASS claims and **MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE**
-verdict remain historical facts in `V3_1_2_REMEDIATION_REPORT.md`; they do
-not certify v3.1.3 and are not evidence that historical data was exposed. Historical
-packs, reports, manifests, checksums and runtime evidence remain immutable and private.
-No real run is migrated, backfilled or relabelled. Full-readonly live testing is not
-authorized by the v3.1.3 remediation pack.
+## Current v3.1.4 remediation candidate status
+
+The 1 January 2027 (IST) [candidate status](README.md#current-v314-remediation-candidate-status)
+records v3.1.4, package `0.3.4`, with release on HOLD. See that section for the local
+current-cycle acceptance ledger and outstanding approvals. The 30 December 2026
+v3.1.3 owner-approved freeze, reader and historical-label exceptions, and evidence
+fingerprints remain in the [historical audit record](V3_1_3_AUDIT_EVIDENCE.md).
+The earlier **MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE** verdict also
+remains historical. Full-readonly live execution is excluded from this cycle.
+
+### Update an existing operator installation
+
+1. Reinstall the candidate in the intended virtual environment. Verify the installed
+   identity with the [offline version and help commands](README.md#verify-the-local-installation).
+2. Compare `.env.example` with your protected local configuration and edit approved
+   settings deliberately. The tool leaves existing configuration, database accounts,
+   grants, certificates, and old runs in place. Keep `MSSQL_ENCRYPT=yes` and
+   `MSSQL_TRUST_SERVER_CERTIFICATE=no` with an approved TCP identity and trusted
+   certificate. Unsafe settings block live commands. Use your existing least-privilege
+   reader and obtain authorization before a live check.
+3. Keep the dashboard on loopback and use the launch console's address and sign-in
+   code. Leave SQL Agent off unless the exact target, principal, and run are
+   separately approved. Keep the default aggregate-only Git policy and omit the review
+   file when no exact fields are approved. Old `mask_unknown_text` configurations now
+   mask unapproved profile values of every type. The comparison ceilings are built-in
+   defaults for this candidate.
+4. Leave previous canonical runs and derivatives in their existing locations. For current
+   evidence, authorize a new discovery. For refreshed presentation only, use the
+   [guarded offline regeneration](#offline-report-regeneration) workflow. Keep original
+   evidence and any review file on access-controlled local storage. Share a derivative
+   only after its own review and publication authorization.
 
 ## Offline developer self-test
 
@@ -51,7 +82,7 @@ Developer verification is separate from database discovery:
 The environment-independent command `python main.py self-test` is the local equivalent
 of the GitHub offline developer quality gate.
 
-This explicit command uses fixed arguments to run the offline test suite. It does not
+This explicit command uses fixed arguments to run the offline test suite with a ten-minute deadline. It does not
 load `.env`, connect to MSSQL, create an `output/` run, or create `git_export/` evidence.
 Its summary is sanitized, tests marked `live` are excluded, and pytest cache creation is
 disabled. If pytest or the `tests/` tree is not installed, the command fails as a
@@ -62,7 +93,9 @@ invokes pytest or reads test source. No Web self-test action is exposed.
 
 Complete and review each step before advancing:
 
-1. Complete the offline candidate gates and exact-SHA Windows CI without database credentials.
+1. Complete the independent offline gate and authorized Windows CI on the exact
+   candidate without database credentials. Obtain separate approval for the candidate
+   Daybreak review and reconcile its evidence before the live gates.
 2. Authorize DB1 metadata for the named candidate, exact configured target, reader and window.
 3. Run **Dry Run**, then **Test Connection**, then **Metadata**; review identity,
    permissions, visibility, warnings, manifest and checksums after each applicable step.
@@ -71,16 +104,17 @@ Complete and review each step before advancing:
 5. Separately authorize DB1 **Safe Profile** only after the candidate and earlier DB1
    evidence are accepted; review read-safety denials, thresholds, masking and quality evidence.
 6. Repeat the same separately authorized sequence for DB2 only after DB1 review.
-7. Compare the two approved snapshots offline. Never join the live databases or infer
+7. Obtain separate approval for private offline comparison of the two snapshots and
+   any history sources. Never join the live databases or infer
    chronology, migration causality, absence, or business equivalence without proof.
 8. If separately authorized, perform private offline regeneration and **Create Git export**
    as an explicit admission step. Review `GIT_EXPORT_POLICY.json`, `PUBLICATION_README.md`, checksums,
    omissions, typed-value decisions and the independent verifier. Pseudonyms are not anonymity.
-9. Run the required final exact-SHA CI and independent freeze gate. Release, merge, tag,
-   deployment and publication remain separate owner decisions.
+9. Complete the independent fine-comb audit and obtain the owner's freeze decision.
+   Release, merge, tag, deployment and publication remain separate owner decisions.
 
 The product retains **Full Read-Only** for separately governed use, but it is excluded
-from this v3.1.3 remediation validation. “Read-only” prevents intentional mutation; it
+from this v3.1.4 remediation validation. “Read-only” prevents intentional mutation; it
 does not eliminate CPU, I/O, locking or network impact.
 
 Before any live authorization, verify the exact configured server/database identity,
@@ -171,43 +205,142 @@ Global comparison totals count all rows across all displayed/exported categories
 Selected-category totals count all rows matching the current filters, not only the
 current page. Primary-status counts always sum to the stated row count. Interval and
 timeline-event counts are occurrences and may be higher because one row can carry
-multiple events. JSON and CSV are canonical machine outputs; static HTML is the complete
-human-readable presentation and requires no JavaScript when opened in the safe browser.
+multiple events. JSON preserves the logical comparison data. Exported CSV uses the
+documented spreadsheet presentation and static HTML shows the same comparison without
+JavaScript. For private run CSVs, use the signed-in dashboard to see logical values
+or select **Download safe CSV** to open a spreadsheet presentation. Import the
+presentation as UTF-8 with comma separation and standard double-quote handling.
+Import exact numbers, dates, and identifiers as text if your spreadsheet otherwise
+changes their precision or display. Leave any CSV-TEXT-v1 tokens encoded when opening
+a spreadsheet.
 
-Treat `ADDED` and `REMOVED` as supported only because the absent side has complete
-category evidence. The comparison publishes the underlying availability state, reason,
-and provenance for each run. Header-only placeholders, missing legacy artifacts,
-skipped modes, inaccessible or failed stages, and partial/cancelled runs are reported as
-`NOT_COMPARABLE` where absence cannot be established.
+An **Unavailable** or **Invalid metric** field has no numeric delta. Partial rows
+can still show changes to supported fields. Large exact counts may appear as quoted
+decimal values in JSON or a CSV numeric-delta cell so the browser preserves every
+digit. Percent change is blank when the earlier value is zero.
 
-Current evidence separates durable sanitized source identity, principal/visibility
-evidence and coverage capabilities. Known matching source identities with increasing
-timestamps may support history. Known different sources support structural comparison
-only. Directly observed compatible fields can still be `CHANGED` or `UNCHANGED`, but a
-principal fingerprint does not prove permission equality and a one-side observation is
-`PRESENT_ONLY...OBSERVED` until the other side has positive compatible coverage.
-`ONLY_IN_A/B` is source-relative presence, not proof of migration or deletion.
+**Added** and **Removed** require verified coverage for the same category in
+both capture windows, a known matching source, a compatible reader scope, and
+strict temporal order. **Only in A** and **Only in B** describe an exact logical
+difference between distinct sources when the missing side has a complete
+source-local catalogue query. **Present only on A or B observed** means the other
+side's absence is unknown. The row details and export give the reason.
+
+
+#### Comparison workload and private results
+
+The local dashboard admits one comparison at a time per Windows account or
+Linux user. A busy request returns immediately. Retry after the current
+comparison finishes. A run rejected by a size, row, time or memory limit produces
+a reason code. Select smaller, independently generated runs when comparing a
+smaller eligible scope. Avoid editing the original artifacts to fit a limit.
+
+The tool retries a Windows sharing violation during worker workspace removal
+up to five times, with at most half a second of scheduled retry delays. The
+worker's deadline and other limits still apply. A persistent cleanup failure
+blocks export and caching. Look for `WORKSPACE_CLEANUP_FAILED` as the main code
+or as a cleanup code alongside the original failure. Keep any retained workspace
+private and follow your workstation's local evidence handling procedure.
+
+The dashboard checks the deadline and sign-in again before publishing an
+export. A completed export stays local if the session ends after publication.
+After signing in again, check Output → comparisons for the saved files before
+repeating the export.
+
+| Scope | Default |
+|---|---|
+| Input bytes | 32 MiB per file and 96 MiB across the selected runs, including manifests |
+| CSV input | 4 MiB per decoded field, 256 fields per record, 50,000 data records per file and 150,000 CSV data records across all inputs |
+| Result | 50,000 rows per category, 150,000 rows across categories and 32 MiB for the worker JSON transfer |
+| Isolated worker | 1 GiB of Windows Job committed memory or Linux address space, with a 180-second comparison deadline |
+| Export staging | 96 MiB total across JSON, CSV and HTML |
+| Private browser cache | Four results or 96 MiB estimated retained memory per session, for up to 10 minutes after insertion |
+
+Expired entries are cleared automatically. When the cache fills, its oldest
+result is removed first. Signing out, signing in again or session expiration
+clears the old session's results. Exported files follow the existing local
+file handling workflow.
+
+Coverage is category-specific. A reader fingerprint, database-level permission
+result, successful stage, or header-only catalogue cannot establish a complete
+query by itself. The current proof uses the existing database-owner context as
+the positive visibility observation and checks the registered query, result
+identities, run inventory, and recorded errors. Other reader contexts retain
+their observed rows and compatible fields. Discovery continues with the configured
+identity. Historical runs and Git derivatives remain available for supported
+observations.
 
 Profile availability is field-specific under `comparison-evidence-availability-v2`;
 zero and false are values, while inaccessible, skipped, missing, bounded, masked and
 failed fields retain distinct reasons. Exact definition fingerprints use
 `sql-definition-exact-v1`: equality means the exact captured UTF-8 representation is
 equal under that scheme, not semantic or business equivalence. Formatting-only changes
-are textual changes. Legacy v3.1.2, missing, malformed or unsupported contracts remain
-readable conservatively and are never rewritten or upgraded in place.
+are textual changes. Earlier runs can be read under the evidence contracts they actually carry.
+Missing or unsupported proof remains unavailable. Failed integrity or malformed
+control records can cause rejection. Existing files are never rewritten or upgraded in place.
 
-Publication contract `3` with `typed-profile-v1` is a positive admission contract,
-not a promise that local evidence is safe. A retained typed value needs coherent
-column identity, final classification, SQL/base type, native extrema semantics,
-serializer, status, precision/range and authoritative provenance. Before staging, the
-complete lifecycle-v1 source, exact manifest inventory and non-circular checksums must
-match actual files. Staged bytes are reparsed independently. Missing, stale, legacy,
-malformed, conflicting or ambiguous evidence is omitted, masked or rejected; no final
-target is created on failure, and human privacy review remains mandatory.
+### Git export with reviewed exact fields
+
+Publication contract `5` uses `typed-profile-v2` and defaults to `aggregate_only`.
+Both sample policies remain available under either profile policy.
+
+| Profile policy | Sample policy | Output |
+|---|---|---|
+| aggregate_only | exclude | Aggregate metrics and structural evidence. |
+| aggregate_only | masked_only | Aggregate metrics, structural evidence and transformed samples. |
+| mask_unknown_text | exclude | Profile value fields are masked unless the independent field review permits exact values. |
+| mask_unknown_text | masked_only | The same profile rule plus transformed samples. |
+
+Under `mask_unknown_text`, an approved reviewer can supply private JSON through the
+launch configuration `GIT_EXPORT_VALUE_REVIEW_FILE`. Keep it outside both evidence
+roots and restrict local write access to authorized reviewers. The example uses synthetic
+identifiers. Replace the placeholders with the SHA-256 of the selected canonical run's
+`00_Run_Metadata/manifest.json` and `00_Run_Metadata/checksums.sha256`. Create it only
+after separately authorized review of that exact run. Leave the setting blank to mask
+unapproved values without a review file.
+
+```json
+{
+  "schema_version": "reviewed-publication-fields-v1",
+  "source_manifest_sha256": "<64 lowercase hex characters>",
+  "source_checksums_sha256": "<64 lowercase hex characters>",
+  "columns": [
+    {
+      "schema_name": "dbo",
+      "object_name": "SyntheticTable",
+      "column_name": "SyntheticNumber",
+      "fields": ["minimum_value", "value"]
+    }
+  ]
+}
+```
+
+Use exact names and choose from `minimum_value`, `maximum_value` and `value`.
+The `value` grant applies to the distribution labels in that exact frozen run and
+column. The source still needs high-confidence non-sensitive classification with a
+preserve decision and valid native SQL evidence. An approval for a date or numeric
+field does not authorize other fields. If the review is stale, unreadable or ambiguous,
+the export is refused. Historical artifacts remain private and are never upgraded or
+automatically republished. The review file remains private and sharing the completed
+derivative still requires human review.
+
+### Open evidence and CSV exports safely
+
+Use the authenticated dashboard to browse the configured output and Git-export roots.
+Run operations require a guarded run reference or a contained manifested directory under
+the intended root. Unexpected links or failed integrity checks can block access.
+Use a dashboard CSV download or a current spreadsheet export for a spreadsheet.
+Private canonical CSV retains logical text. Keep reversible `CSV-TEXT-v1:`
+tokens encoded when opening presentation CSVs in a spreadsheet. The
+[output contract](RUNTIME_OUTPUT_CONTRACT.md#csv-evidence-and-spreadsheet-presentation)
+describes identification and machine recovery. Historical Agent command evidence
+is withheld from mixed views and exports. Keep private artifacts local.
 
 ## Offline report regeneration
 
-Use **Regenerate Reports** only after an output run already exists:
+Use **Regenerate Reports** with an existing canonical output run. The tool
+keeps a sanitized Git export in its derivative role even if it is copied under
+the output directory.
 
 1. On the dashboard, select one manifested canonical run in the Offline presentation
    refresh panel.
@@ -275,3 +408,56 @@ Direct Metadata inventory is intentionally independent: its complete contract is
 The connection boundary always attempts rollback and then close exactly once. A rollback error cannot skip close, and cleanup never commits, retries the discovery, or opens another connection. If discovery already failed or was cancelled, that primary outcome remains authoritative and sanitized cleanup details are attached. If discovery otherwise succeeded, a rollback or close failure changes the operation to failed rather than reporting clean completion.
 
 For a manifested discovery or inventory run, inspect `DISCOVERY_ERRORS.csv`, `RUN_LIFECYCLE.json`, and `run_summary.json`. Test Connection failures have no output run and return a sanitized CLI/Web error. Never paste a raw ODBC error or connection string into a report; configured server, username, password, and `PWD` values are treated as secrets by the reporting boundary.
+
+## Optional SQL Agent evidence
+
+SQL Agent discovery is off by default. The owner can approve one exact application database and SQL Server principal through the protected local configuration. Set DISCOVER_SQL_AGENT_JOBS to true, set SQL_AGENT_APPROVED_DATABASE to the exact database name and set SQL_AGENT_APPROVED_PRINCIPAL_SHA256 to the approved fingerprint from connection identity evidence. Keep that approval local. No change to SQL Server roles or grants is part of this workflow.
+
+For an authorized run, select that single database and check **Include owner-approved SQL Agent metadata for this run** in the dashboard. With the CLI, pass the global options --database <exact name> and --include-sql-agent before the command. The eligible dashboard modes are Metadata + Logic, Safe Profile and Full Read-Only. The checkbox starts clear and is cleared on submission. Leaving the option clear preserves ordinary discovery.
+
+The separate SQL_AGENT_APPROVE_STATIC_LINEAGE option defaults to false. Enable it only for an owner-approved static lineage scope. Inspect the reason code under SQL Agent metadata in run details. Explicit approvals are required separately for any real SQL Agent validation. Clear DISCOVER_SQL_AGENT_JOBS in the protected configuration and restart the dashboard
+to apply the change to future runs. Restarting keeps evidence already captured.
+
+
+## Authenticated SQL Server transport
+
+Use Microsoft ODBC Driver 18 for SQL Server or a supported Driver 17 build. Set
+MSSQL_ENCRYPT=yes and MSSQL_TRUST_SERVER_CERTIFICATE=no. These are the defaults
+when the settings are omitted. Replace older explicit insecure values in the
+owner-managed local configuration. A malformed or insecure target configuration
+blocks Test Connection and discovery before a job or run directory is created.
+
+Set MSSQL_SERVER to the approved TCP hostname that matches the SQL Server
+certificate. Use a hostname and configured port when the SQL Browser service
+is unavailable or the owner requires an explicit port. A TCP named instance may
+also be selected. For IP addresses, use a certificate identity that matches the
+address as supported by the driver. Prefer the certificate's DNS name when
+choosing an endpoint. The documented local compatibility choice is the same
+verified TCP connection to a local SQL Server instance. LocalDB, shared-memory
+endpoints and named pipes are outside this transport contract.
+
+Before authorizing either school connection, the database owner should verify
+the configured instance and reader, the SQL Server certificate's identity and
+validity, and the trust chain on the machine and account that launch the tool.
+After connecting, Test Connection and discovery confirm that the server
+reports the exact configured database name before they collect other evidence.
+If the tool reports `MSSQL_DATABASE_IDENTITY_MISMATCH`, verify the configured
+database name and its casing with the server administrator.
+
+The owner or administrator manages certificates and trust stores through normal
+SQL Server and workstation procedures. Use the approved SQL Server name and
+the correct client trust chain to resolve a certificate error. The tool never
+installs certificates or changes SQL Server settings.
+
+Dry Run checks the registered read-only SQL and shows the transport configuration
+status without contacting SQL Server. READY_FOR_TEST means the transport
+settings meet local syntax and policy checks. Test Connection is a live action
+and requires its own authorization. MSSQL_TLS_CERTIFICATE_FAILED indicates a
+recognized certificate failure. MSSQL_TLS_NEGOTIATION_FAILED indicates another
+recognized TLS failure. MSSQL_CONNECTION_FAILED means the available diagnostic
+did not identify a more specific cause. Driver availability, authentication
+and timeout have separate codes. Review the owner-approved endpoint before any
+later attempt.
+
+[Microsoft ODBC connection configuration](https://learn.microsoft.com/en-us/sql/connect/odbc/configure-connections)
+and [Microsoft SQL Server certificate trust guidance](https://learn.microsoft.com/en-us/troubleshoot/sql/database-engine/connect/error-message-when-you-connect).

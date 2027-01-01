@@ -95,6 +95,10 @@
     });
     const response = await fetch("/api/compare/" + comparisonId + "?" + query);
     const value = await response.json();
+    if (!response.ok) {
+      document.getElementById("compare-page").textContent = value.error || "Comparison rows are unavailable";
+      return;
+    }
     const body = document.getElementById("compare-rows");
     body.textContent = "";
     for (const row of value.rows || []) {

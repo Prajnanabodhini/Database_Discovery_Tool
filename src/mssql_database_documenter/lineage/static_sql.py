@@ -71,6 +71,13 @@ def definition_fingerprint_evidence(row: dict[str, Any]) -> dict[str, Any]:
         return {**details, "state": state, "comparable": False, "reason": details["reason"] or "No reliable captured definition fingerprint is available."}
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         return {**details, "state": "MALFORMED_DIGEST", "comparable": False, "reason": "The versioned definition fingerprint is missing or malformed."}
+    rendered = str(row.get("definition_sanitized") or "")
+    if (
+        str(row.get("definition_available")).casefold() not in {"true", "1"}
+        or status == "AVAILABLE_EMPTY" and (rendered or digest != definition_fingerprint(""))
+        or status == "AVAILABLE" and not rendered
+    ):
+        return {**details, "state": "CONTRADICTORY_CAPTURE", "comparable": False, "reason": "The definition capture contradicts its availability status."}
     return {**details, "state": "RELIABLE", "comparable": True, "reason": "Exact captured definition fingerprint is reliable."}
 
 

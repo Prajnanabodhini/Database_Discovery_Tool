@@ -6,10 +6,11 @@ import re
 from typing import Any
 
 from ..profiling import (
-    DataReadProofContext, evaluate_run_data_read_safety,
+    DataReadProofContext, evaluate_run_data_read_safety, read_size_estimates,
     within_safety_threshold as _within_safety_threshold,
 )
-from ..runtime import object_key as _object_key, quote_identifier as _qid, write_csv as _csv
+from ..profiling.read_sql import relationship_validation_sql
+from ..runtime import object_key as _object_key, write_csv as _csv
 from .inference import normalized_identifier as _normalized_identifier
 
 
@@ -76,7 +77,7 @@ class RelationshipStagesMixin:
                 })
 
         self.data["inferred_relationships"] = inferred
-        sizes = {_object_key(row): row for row in self.data.get("table_sizes", [])}
+        sizes = read_size_estimates(self.data.get("table_sizes", ()))
         cardinality: list[dict[str, Any]] = []
         orphans: list[dict[str, Any]] = []
         relationship_rows: list[dict[str, Any]] = []
@@ -94,8 +95,8 @@ class RelationshipStagesMixin:
             validation_skip_reason = ""
             if (
                 not composite
-                and _within_safety_threshold(sizes, source_key, self.mode_policy.relationship_validation_threshold)
-                and _within_safety_threshold(sizes, target_key, self.mode_policy.relationship_validation_threshold)
+                and _within_safety_threshold(sizes, (str(row["source_schema"]), str(row["source_object"])), self.mode_policy.relationship_validation_threshold)
+                and _within_safety_threshold(sizes, (str(row["target_schema"]), str(row["target_object"])), self.mode_policy.relationship_validation_threshold)
             ):
                 source_column = column_lookup.get((source_key, str(row["source_column"])))
                 target_column = column_lookup.get((target_key, str(row["target_column"])))
@@ -104,35 +105,39 @@ class RelationshipStagesMixin:
                 else:
                     source_safety = evaluate_run_data_read_safety(
                         self, schema_name=str(row["source_schema"]),
-                        object_name=str(row["source_object"]), object_type="USER_TABLE",
+                        object_name=str(row["source_object"]),
+                        object_id=source_column.get("object_id") if source_column else None,
+                        object_type="USER_TABLE",
                         proof_context=DataReadProofContext(
                             "RELATIONSHIP_SOURCE", projected_columns=(str(row["source_column"]),),
                             join_columns=(str(row["source_column"]),),
-                            column_ids=(int(source_column["column_id"]),) if source_column and source_column.get("column_id") is not None else (),
+                            column_ids=(source_column.get("column_id"),) if source_column else (),
                         ),
                     )
                     target_safety = evaluate_run_data_read_safety(
                         self, schema_name=str(row["target_schema"]),
-                        object_name=str(row["target_object"]), object_type="USER_TABLE",
+                        object_name=str(row["target_object"]),
+                        object_id=target_column.get("object_id") if target_column else None,
+                        object_type="USER_TABLE",
                         proof_context=DataReadProofContext(
                             "RELATIONSHIP_TARGET", projected_columns=(str(row["target_column"]),),
                             join_columns=(str(row["target_column"]),),
-                            column_ids=(int(target_column["column_id"]),) if target_column and target_column.get("column_id") is not None else (),
+                            column_ids=(target_column.get("column_id"),) if target_column else (),
                         ),
                     )
                     if not source_safety.allowed or not target_safety.allowed:
                         denied = source_safety if not source_safety.allowed else target_safety
                         validation_skip_reason = f"{denied.status}:{denied.reason_text}"
                     else:
-                        scol = _qid(str(row["source_column"])); tcol = _qid(str(row["target_column"]))
-                        sql = (
-                            f"SELECT COUNT_BIG(*) AS source_rows, SUM(CASE WHEN s.{scol} IS NULL THEN 1 ELSE 0 END) AS null_source_values, "
-                            f"COUNT_BIG(DISTINCT s.{scol}) AS source_distinct_values, "
-                            f"SUM(CASE WHEN s.{scol} IS NOT NULL AND t.{tcol} IS NULL THEN 1 ELSE 0 END) AS orphan_rows "
-                            f"FROM {_qid(str(row['source_schema']))}.{_qid(str(row['source_object']))} AS s "
-                            f"LEFT JOIN {_qid(str(row['target_schema']))}.{_qid(str(row['target_object']))} AS t ON t.{tcol} = s.{scol}"
+                        sql = relationship_validation_sql(
+                            str(row["source_schema"]), str(row["source_object"]), str(row["source_column"]),
+                            str(row["target_schema"]), str(row["target_object"]), str(row["target_column"]),
                         )
-                        result = self.fetch_dynamic(sql, prompt="10", stage="relationship_validation", schema=str(row["source_schema"]), obj=str(row["source_object"]), query_name=str(row["source_column"]))
+                        result = self.fetch_dynamic(
+                            sql, prompt="10", stage="relationship_validation",
+                            schema=str(row["source_schema"]), obj=str(row["source_object"]),
+                            query_name=str(row["source_column"]), read_proofs=(source_safety, target_safety),
+                        )
                         validation = result[0] if result else None
             if validation:
                 source_rows = int(validation.get("source_rows") or 0); nulls = int(validation.get("null_source_values") or 0)

@@ -22,6 +22,7 @@ SELF_TEST_ARGV = (
     "not live",
     "tests",
 )
+SELF_TEST_TIMEOUT_SECONDS = 600
 _SENSITIVE_ENV_MARKERS = ("PASSWORD", "PWD", "SECRET", "TOKEN", "API_KEY", "ACCESS_KEY")
 
 
@@ -54,7 +55,7 @@ def run_self_test(*, project_root: Path | None = None) -> dict[str, Any]:
             cwd=root,
             capture_output=True,
             text=True,
-            timeout=180,
+            timeout=SELF_TEST_TIMEOUT_SECONDS,
             check=False,
             shell=False,
             env=environment,
@@ -63,7 +64,7 @@ def run_self_test(*, project_root: Path | None = None) -> dict[str, Any]:
         summary = _summary(completed.stdout, completed.stderr)
     except subprocess.TimeoutExpired as exc:
         returncode = 124
-        summary = _summary(exc.stdout, "Offline self-test timed out after 180 seconds.")
+        summary = _summary(exc.stdout, f"Offline self-test timed out after {SELF_TEST_TIMEOUT_SECONDS} seconds.")
     except OSError as exc:
         returncode = 2
         summary = redact_text(exc, sensitive_values=_sensitive_environment_values())[:1000]

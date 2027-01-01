@@ -3,6 +3,8 @@ from pathlib import Path
 import tempfile
 from unittest.mock import MagicMock
 
+from read_safety_test_support import column_count_fixture, observe_fixture_catalogues
+
 from mssql_database_documenter.config import Settings
 from mssql_database_documenter.fullrun import SequentialRun
 from mssql_database_documenter.profiling.read_safety import (
@@ -48,6 +50,20 @@ class RecursiveReadSafetyTests(unittest.TestCase):
             "catalog_completeness": COMPLETE,
         }
         values.update(updates)
+        for row in values["tables"]:
+            row.setdefault("object_type", "USER_TABLE")
+        columns = list(values.get("columns", ()))
+        for row in (*values["tables"], *values["views"]):
+            if not any(col["object_id"] == row["object_id"] for col in columns):
+                columns.append({
+                    "object_id": row["object_id"], "schema_name": row["schema_name"],
+                    "object_name": row["object_name"], "column_id": 1, "column_name": "Value",
+                    "is_computed": False, "is_hidden": False,
+                })
+        for name in ("tables", "views"):
+            values[name] = column_count_fixture(values[name], columns)
+        values["columns"] = columns
+        values.setdefault("proof_context", DataReadProofContext("BOUNDED_SAMPLE", projected_columns=("Value",)))
         return evaluate_data_read_safety(**values)
 
     def test_local_transitive_chain_is_allowed(self):
@@ -172,7 +188,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
             schema_name="dbo", object_name="Student", object_id=3,
             object_type="USER_TABLE", views=(), dependencies=(),
         )
-        for enabled in (True, 1, "1", "true", "yes", "on", None):
+        for enabled in (True, 1, "1", "true", "yes", "on", "", None):
             with self.subTest(enabled=enabled):
                 predicate = {"target_object_id": "3"}
                 if enabled is not None:
@@ -183,7 +199,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
                 self.assertFalse(decision.allowed)
                 self.assertIn("ROW_LEVEL_SECURITY_PREDICATE", decision.reasons)
 
-        for disabled in (False, 0, "0", "false", "no", "off", ""):
+        for disabled in (False, 0, "0", "false", "no", "off"):
             with self.subTest(disabled=disabled):
                 decision = self.decide(
                     **table_args,
@@ -212,9 +228,11 @@ class RecursiveReadSafetyTests(unittest.TestCase):
             "sanitized_message": "catalogue unavailable",
         }]
 
+        run.sensitive_values = ()
+        observe_fixture_catalogues(run)
         decision = evaluate_run_data_read_safety(
             run, schema_name="dbo", object_name="Student",
-            object_type="USER_TABLE",
+            object_id=3, object_type="USER_TABLE",
             proof_context=DataReadProofContext("EXACT_ROW_COUNT", count_only=True),
         )
 
@@ -253,7 +271,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
             object_type="USER_TABLE", views=(),
             columns=(
                 {"schema_name": "dbo", "object_name": "Student", "object_id": 3, "column_name": "StudentId", "column_id": 1, "is_computed": False, "is_hidden": False},
-                {"schema_name": "dbo", "object_name": "Student", "object_id": 3, "column_name": "RemoteComputed", "column_id": 2, "is_computed": True, "is_hidden": False},
+                {"schema_name": "dbo", "object_name": "Student", "object_id": 3, "column_name": "RemoteComputed", "column_id": 2, "computed_definition": "dbo.LocalFn()", "is_computed": True, "is_hidden": False},
             ),
             proof_context=DataReadProofContext(
                 "COLUMN_PROFILE", projected_columns=("StudentId",),
@@ -325,7 +343,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
         }
         columns = (
             {**table, "column_name": "StudentId", "column_id": 1, "is_computed": False, "is_hidden": False},
-            {**table, "column_name": "RemoteComputed", "column_id": 2, "is_computed": True, "is_hidden": False},
+            {**table, "column_name": "RemoteComputed", "column_id": 2, "computed_definition": "dbo.LocalFn()", "is_computed": True, "is_hidden": False},
         )
         missing_minor = self.decide(
             dependencies=({
@@ -381,7 +399,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
         },)
         columns = (
             {"schema_name": "reporting", "object_name": "ComputedView", "object_id": 10, "column_name": "DerivedValue", "column_id": 1, "is_computed": False, "is_hidden": False},
-            {"schema_name": "dbo", "object_name": "BaseTable", "object_id": 20, "column_name": "DerivedValue", "column_id": 2, "is_computed": True, "is_hidden": False},
+            {"schema_name": "dbo", "object_name": "BaseTable", "object_id": 20, "column_name": "DerivedValue", "column_id": 2, "computed_definition": "dbo.LocalFn()", "is_computed": True, "is_hidden": False},
         )
         dependencies = (
             {"source_object_id": 10, "source_column_id": 1, "referenced_id": 20, "target_schema": "dbo", "target_object": "BaseTable", "target_column_id": 2, "target_column": "DerivedValue"},
@@ -434,7 +452,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
                 }],
                 "columns": [
                     {"schema_name": "reporting", "object_name": "ComputedView", "object_type": "VIEW", "object_id": 10, "column_name": "DerivedValue", "column_id": 1, "data_type": "int", "is_computed": False, "is_hidden": False},
-                    {"schema_name": "dbo", "object_name": "BaseTable", "object_type": "USER_TABLE", "object_id": 20, "column_name": "DerivedValue", "column_id": 2, "data_type": "int", "is_computed": True, "is_hidden": False},
+                    {"schema_name": "dbo", "object_name": "BaseTable", "object_type": "USER_TABLE", "object_id": 20, "column_name": "DerivedValue", "column_id": 2, "computed_definition": "dbo.LocalFn()", "data_type": "int", "is_computed": True, "is_hidden": False},
                 ],
                 "dependencies": [
                     {"source_object_id": 10, "source_column_id": 1, "referenced_id": 20, "target_schema": "dbo", "target_object": "BaseTable", "target_column_id": 2, "target_column": "DerivedValue"},
@@ -449,6 +467,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
             run.fetch_dynamic = MagicMock(
                 side_effect=AssertionError("unsafe sample reached driver boundary"),
             )
+            observe_fixture_catalogues(run)
             run.prompt08_samples()
             run.fetch_dynamic.assert_not_called()
             view_row = next(
@@ -468,6 +487,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
             full_run.fetch_dynamic = MagicMock(
                 side_effect=AssertionError("unsafe full sample reached driver boundary"),
             )
+            observe_fixture_catalogues(full_run)
             full_run.prompt08_samples()
             full_run.fetch_dynamic.assert_not_called()
             full_view_row = next(
@@ -500,7 +520,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
             },),
             columns=(
                 {"schema_name": "reporting", "object_name": "ComputedView", "object_id": 10, "column_name": "DerivedValue", "column_id": 1, "is_computed": False, "is_hidden": False},
-                {"schema_name": "dbo", "object_name": "BaseTable", "object_id": 20, "column_name": "DerivedValue", "column_id": 2, "is_computed": True, "is_hidden": False},
+                {"schema_name": "dbo", "object_name": "BaseTable", "object_id": 20, "column_name": "DerivedValue", "column_id": 2, "computed_definition": "dbo.LocalFn()", "is_computed": True, "is_hidden": False},
                 {"schema_name": "dbo", "object_name": "Lookup", "object_id": 40, "column_name": "Value", "column_id": 1, "is_computed": False, "is_hidden": False},
             ),
             dependencies=(
@@ -536,8 +556,11 @@ class RecursiveReadSafetyTests(unittest.TestCase):
                 "security_predicates": [{"target_object_id": 1, "is_enabled": True}],
             }
             run.fetch_dynamic = MagicMock(side_effect=AssertionError("RLS table queried"))
+            observe_fixture_catalogues(run)
             run.prompt06_size_shape()
+            observe_fixture_catalogues(run)
             run.prompt07_profile()
+            observe_fixture_catalogues(run)
             run.prompt08_samples()
             run.fetch_dynamic.assert_not_called()
             self.assertIn("ROW_LEVEL_SECURITY_PREDICATE", run.data["table_shape"][0]["read_safety_reason"])
@@ -565,6 +588,7 @@ class RecursiveReadSafetyTests(unittest.TestCase):
                     "column_name": "SchoolId", "constraint_name": "PK_School",
                 }],
             })
+            observe_fixture_catalogues(run)
             run.prompt10_relationships()
             run.fetch_dynamic.assert_not_called()
             self.assertIn("ROW_LEVEL_SECURITY_PREDICATE", run.data["relationship_cardinality"][0]["validation_status"])

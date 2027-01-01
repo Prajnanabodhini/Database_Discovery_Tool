@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import csv
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
+from ..agent_evidence import AGENT_EVIDENCE_SCHEMA, AGENT_SKIP_REASONS
+from ..artifact_access import ArtifactTree, is_artifact_file
+from ..csv_contract import CSV_REPRESENTATION, CsvContractError, read_records
+from ..programmable_queries import PROGRAMMABLE_QUERIES, SQL_AGENT_QUERIES
+from ..queries import METADATA_QUERIES, SECURITY_METADATA_QUERIES
 from .normalizers import exact_identity_key
+from .coverage import COVERED_CATALOGUES, absence_decision, assess_absence, category_subject
 
 
 SCHEMA_VERSION = "comparison-evidence-availability-v2"
@@ -90,6 +96,11 @@ class EvidenceAvailability:
     identity_coverage: dict[str, Any] = field(default_factory=dict)
     row_evidence: tuple[dict[str, Any], ...] = ()
     query_context: dict[str, Any] = field(default_factory=dict)
+    absence_evidence: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def can_observe(self) -> bool:
+        return self.state in OBSERVED_STATES and self.observed_supported
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -113,7 +124,19 @@ class EvidenceAvailability:
             "visibility_scope": self.visibility_scope,
             "identity_coverage": dict(self.identity_coverage),
             "query_context": dict(self.query_context),
+            "absence_evidence": dict(self.absence_evidence),
         }
+
+
+def rejected_evidence(
+    decision: EvidenceAvailability, reason: str, *, provenance: str = "comparison-source-validation",
+) -> EvidenceAvailability:
+    return replace(
+        decision, state="FAILED", reason=reason, provenance=provenance,
+        absence_supported=False, observed_supported=False, row_evidence=(),
+        identity_coverage={"state": "REJECTED"},
+        absence_evidence=absence_decision("CATEGORY_REJECTED"),
+    )
 
 
 # The stage is the smallest execution unit that can prove a category was queried.
@@ -167,23 +190,26 @@ CATEGORY_CONTRACTS: dict[str, tuple[tuple[str, ...], str]] = {
 }
 
 
+QUERY_NAMES_BY_ARTIFACT = {
+    (query.output_folder + "/" + query.output_name).casefold(): query.name.casefold()
+    for query in METADATA_QUERIES + SECURITY_METADATA_QUERIES + PROGRAMMABLE_QUERIES + SQL_AGENT_QUERIES
+    if query.output_name
+}
+
+
 def _strict_csv(
-    path: Path, *, required_headers: tuple[str, ...] = (),
+    path: Path, *, required_headers: tuple[str, ...] = (), spreadsheet: bool = False,
 ) -> tuple[tuple[str, ...], list[dict[str, str]], str]:
     try:
-        with path.open(encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle, strict=True)
-            headers = tuple(reader.fieldnames or ())
-            if (
-                not headers or any(not header for header in headers)
-                or len({header.casefold() for header in headers}) != len(headers)
-            ):
-                return headers, [], "Artifact has missing, duplicate, or case-colliding headers."
-            rows = [dict(row) for row in reader]
+        with ArtifactTree(path.parent).text(path.name, newline="") as handle:
+            headers, records = read_records(handle, spreadsheet=spreadsheet)
+            if not headers:
+                return (), [], "Artifact has missing headers."
+            rows = [dict(zip(headers, record, strict=True)) for record in records]
+    except CsvContractError as exc:
+        return (), [], str(exc)
     except (OSError, csv.Error, UnicodeError):
         return (), [], "Artifact is unreadable or malformed."
-    if any(None in row or any(row.get(header) is None for header in headers) for row in rows):
-        return headers, [], "Artifact contains a row-width mismatch."
     missing = tuple(header for header in required_headers if header not in headers)
     if missing:
         return headers, rows, f"Artifact schema is missing required fields: {', '.join(missing)}."
@@ -304,28 +330,28 @@ def _profile_field_evidence(
 
 def _column_profile_availability(
     root: Path, *, stage_status: str, stage_reason: str, errors: Iterable[dict[str, Any]],
-    visibility_scope: str, producer_context: bool, mode_context: dict[str, Any],
+    visibility_scope: str, producer_context: bool, mode_context: dict[str, Any], spreadsheet: bool,
 ) -> EvidenceAvailability:
     path = root / "13_Data_Profiling" / "COLUMN_PROFILE.csv"
     if stage_status == "SKIPPED_BY_MODE":
         return EvidenceAvailability(
             "SKIPPED_BY_MODE", stage_reason or "Column profiling was excluded by the resolved mode.",
-            "manifest-stage", path.is_file(), visibility_scope=visibility_scope,
+            "manifest-stage", is_artifact_file(path), visibility_scope=visibility_scope,
             query_context=dict(mode_context),
         )
-    if stage_status == "FAILED":
+    if stage_status in {"FAILED", "CANCELLED", "NOT_STARTED", "RUNNING"}:
         return EvidenceAvailability(
-            "FAILED", "The column-profile stage failed; row or metric completeness is not established.",
-            "manifest-stage", path.is_file(), visibility_scope=visibility_scope,
+            "FAILED", "The column-profile stage did not complete an observed result.",
+            "manifest-stage", is_artifact_file(path), visibility_scope=visibility_scope,
             query_context=dict(mode_context),
         )
-    if not path.is_file():
+    if not is_artifact_file(path):
         return EvidenceAvailability(
             "AVAILABLE_PARTIAL" if stage_status == "PASS" else "UNKNOWN_LEGACY",
             "The contracted column-profile artifact is missing.", "artifact-integrity",
             False, visibility_scope=visibility_scope, query_context=dict(mode_context),
         )
-    _headers, rows, invalid = _strict_csv(path, required_headers=COLUMN_PROFILE_REQUIRED_HEADERS)
+    _headers, rows, invalid = _strict_csv(path, required_headers=COLUMN_PROFILE_REQUIRED_HEADERS, spreadsheet=spreadsheet)
     if invalid:
         return EvidenceAvailability(
             "FAILED", invalid, "artifact-schema-validation", True,
@@ -347,8 +373,8 @@ def _column_profile_availability(
 
     catalogue_path = root / "05_Columns" / "COLUMN_CATALOGUE.csv"
     _catalogue_headers, catalogue_rows, catalogue_invalid = _strict_csv(
-        catalogue_path, required_headers=COLUMN_PROFILE_KEYS + ("object_type",),
-    ) if catalogue_path.is_file() else ((), [], "Column catalogue is missing.")
+        catalogue_path, required_headers=COLUMN_PROFILE_KEYS + ("object_type",), spreadsheet=spreadsheet,
+    ) if is_artifact_file(catalogue_path) else ((), [], "Column catalogue is missing.")
     expected_identities = [
         _normalized_identity(row, COLUMN_PROFILE_KEYS)
         for row in catalogue_rows if str(row.get("object_type") or "").upper() == "USER_TABLE"
@@ -389,8 +415,8 @@ def _column_profile_availability(
     distribution_path = root / "13_Data_Profiling" / "LOW_CARDINALITY_VALUES.csv"
     _distribution_headers, distribution_rows, distribution_invalid = _strict_csv(
         distribution_path,
-        required_headers=COLUMN_PROFILE_KEYS + ("value", "value_count", "total_rows"),
-    ) if distribution_path.is_file() else ((), [], "Distribution artifact is missing.")
+        required_headers=COLUMN_PROFILE_KEYS + ("value", "value_count", "total_rows"), spreadsheet=spreadsheet,
+    ) if is_artifact_file(distribution_path) else ((), [], "Distribution artifact is missing.")
     distribution_identities = {
         _normalized_identity(row, COLUMN_PROFILE_KEYS) for row in distribution_rows
     }
@@ -489,27 +515,26 @@ def _column_profile_availability(
     )
 
 
-def _has_csv_data(path: Path) -> bool:
+def _has_csv_data(path: Path, *, spreadsheet: bool = False) -> bool:
     try:
-        with path.open(encoding="utf-8-sig", newline="") as handle:
-            reader = csv.reader(handle)
-            next(reader, None)
-            return next(reader, None) is not None
-    except (OSError, csv.Error, UnicodeError):
+        with ArtifactTree(path.parent).text(path.name, newline="") as handle:
+            _, records = read_records(handle, spreadsheet=spreadsheet)
+            return next(records, None) is not None
+    except (CsvContractError, OSError, csv.Error, UnicodeError):
         return False
 
 
 def _read_dict_rows(path: Path) -> list[dict[str, str]]:
-    try:
-        with path.open(encoding="utf-8-sig", newline="") as handle:
-            return [dict(row) for row in csv.DictReader(handle)]
-    except (OSError, csv.Error, UnicodeError):
-        return []
+    return _strict_csv(path)[1]
 
 
 def _recorded_limit(root: Path, category: str, errors: Iterable[dict[str, Any]] | None) -> tuple[str, str] | None:
     scope = CATEGORY_QUERY_SCOPES.get(category, {})
-    query_names = set(scope.get("queries") or ()) or {category}
+    query_names = set(scope.get("queries") or ()) | {category}
+    paths, _stage = CATEGORY_CONTRACTS[category]
+    query_names.update(
+        QUERY_NAMES_BY_ARTIFACT[path.casefold()] for path in paths if path.casefold() in QUERY_NAMES_BY_ARTIFACT
+    )
     support_rows = _read_dict_rows(root / "02_Server_Database" / "MSSQL_FEATURE_SUPPORT_OVERVIEW.csv")
     for row in support_rows:
         actual_names = {
@@ -540,13 +565,22 @@ def infer_availability(
     errors: Iterable[dict[str, Any]] | None = None, visibility_scope: str = "UNKNOWN",
     *, producer_context: bool = False, mode_context: dict[str, Any] | None = None,
 ) -> EvidenceAvailability:
+    spreadsheet = manifest.get("csv_representation") == CSV_REPRESENTATION and summary.get("artifact_integrity") == "VERIFIED"
     paths, stage = CATEGORY_CONTRACTS[category]
-    present = [root / path for path in paths if (root / path).is_file()]
-    stage_rows = [row for row in manifest.get("stages", []) if isinstance(row, dict)]
-    stage_row = next((row for row in stage_rows if str(row.get("stage")) == stage), None)
-    stage_status = str((stage_row or {}).get("status") or "").upper()
+    present = [root / path for path in paths if is_artifact_file(root / path)]
+    stage_rows = manifest.get("stages") or []
+    if not isinstance(stage_rows, list) or any(not isinstance(row, dict) for row in stage_rows):
+        return EvidenceAvailability("FAILED", "The producing stage inventory is invalid.", "manifest-stage", bool(present))
+    # The direct inventory produces table sizes in its metadata stage.
+    lifecycle = manifest.get("lifecycle")
+    if category in {"row_counts", "table_sizes"} and isinstance(lifecycle, dict) and lifecycle.get("run_kind") == "direct-inventory":
+        stage = "metadata"
+    matched = [row for row in stage_rows if str(row.get("stage")) == stage]
+    statuses = {str(row.get("status") or "").upper() for row in matched}
+    stage_row = matched[-1] if matched else {}
+    stage_status = next(iter(statuses), "") if len(statuses) <= 1 else "FAILED"
     run_status = str(summary.get("status") or "").upper()
-    has_observed = any(path.suffix.lower() != ".csv" or _has_csv_data(path) for path in present)
+    has_observed = any(path.suffix.lower() != ".csv" or _has_csv_data(path, spreadsheet=spreadsheet) for path in present)
 
     if category == "column_profiles":
         return _column_profile_availability(
@@ -556,7 +590,7 @@ def infer_availability(
             errors=list(errors or _read_dict_rows(root / "00_Run_Metadata" / "DISCOVERY_ERRORS.csv")),
             visibility_scope=visibility_scope,
             producer_context=producer_context,
-            mode_context=dict(mode_context or {}),
+            mode_context=dict(mode_context or {}), spreadsheet=spreadsheet,
         )
 
     recorded_limit = _recorded_limit(root, category, errors)
@@ -564,17 +598,17 @@ def infer_availability(
         state, reason = recorded_limit
         return EvidenceAvailability(
             state, reason, "feature-support-or-discovery-error", bool(present),
-            False, has_observed, visibility_scope,
+            False, False, visibility_scope,
         )
 
     if stage_status == "SKIPPED_BY_MODE":
         return EvidenceAvailability("SKIPPED_BY_MODE", str(stage_row.get("reason") or "Category excluded by the resolved discovery mode."), "manifest-stage", bool(present))
-    if stage_status == "FAILED":
-        return EvidenceAvailability("FAILED", "The producing stage failed; artifact contents cannot prove complete absence.", "manifest-stage", bool(present), observed_supported=has_observed)
+    if stage_status in {"FAILED", "CANCELLED", "NOT_STARTED", "RUNNING"}:
+        return EvidenceAvailability("FAILED", "The producing stage did not complete or reports conflicting outcomes.", "manifest-stage", bool(present))
     for artifact in present:
         if artifact.suffix.casefold() != ".csv":
             continue
-        _headers, _rows, invalid = _strict_csv(artifact)
+        _headers, _rows, invalid = _strict_csv(artifact, spreadsheet=spreadsheet)
         if invalid:
             return EvidenceAvailability(
                 "FAILED", invalid, "artifact-schema-validation", True,
@@ -595,24 +629,96 @@ def infer_availability(
     return EvidenceAvailability("UNKNOWN_LEGACY", "No artifact or category-level execution evidence is available.", "legacy-artifact-inference", False)
 
 
+def qualify_absence(
+    decision: EvidenceAvailability, root: Path, category: str, *, manifest: dict[str, Any],
+    identity: dict[str, Any], verified: bool, errors: Iterable[Mapping[str, Any]] | None = None,
+    require_recorded: bool = False,
+) -> EvidenceAvailability:
+    proof = absence_decision("CATEGORY_REJECTED")
+    if decision.state in OBSERVED_STATES or decision.state == "UNKNOWN_LEGACY" and decision.artifact_present:
+        subject = category_subject(category)
+        spec = COVERED_CATALOGUES.get(subject)
+        headers, rows, invalid = (), [], ""
+        document = manifest.get("catalogue_query_evidence")
+        if spec is not None and verified and isinstance(document, dict) and decision.artifact_present:
+            headers, rows, invalid = _strict_csv(root / spec.path)
+        if invalid:
+            return rejected_evidence(decision, invalid, provenance="category-coverage-validation")
+        if errors is None and spec is not None and verified and isinstance(document, dict):
+            error_path = root / "00_Run_Metadata/DISCOVERY_ERRORS.csv"
+            _, errors, error_invalid = _strict_csv(
+                error_path, required_headers=("query_name", "stage"),
+            ) if is_artifact_file(error_path) else ((), (), "Missing query-error evidence.")
+            if error_invalid:
+                return replace(
+                    decision, state="AVAILABLE_PARTIAL" if decision.can_observe else decision.state,
+                    absence_supported=False, absence_evidence=absence_decision("QUERY_ERROR_EVIDENCE_UNPROVED", query=subject),
+                )
+        proof = assess_absence(
+            category, identity=identity, document=document, manifest=manifest, verified=verified,
+            headers=headers, rows=rows, errors=errors or (),
+        )
+    elif decision.state != "FAILED":
+        proof = absence_decision("CATEGORY_NOT_OBSERVED")
+    if proof["state"] == "PROVEN" and require_recorded and (
+        not decision.absence_supported or decision.absence_evidence != proof
+        or decision.visibility_scope != identity["coverage_evidence"]["fingerprint_sha256"]
+    ):
+        proof = absence_decision("PERSISTED_COVERAGE_PROOF_CONFLICT", query=category_subject(category))
+    if proof["state"] == "PROVEN":
+        return replace(
+            decision, state="AVAILABLE_COMPLETE", absence_supported=True, absence_evidence=proof,
+            observed_supported=bool(proof["row_count"]),
+            reason="The registered source-local catalogue query and identity inventory establish complete coverage.",
+        )
+    return replace(
+        decision, state="AVAILABLE_PARTIAL" if decision.state == "AVAILABLE_COMPLETE" else decision.state,
+        absence_supported=False, absence_evidence=proof,
+        reason=(
+            "Observed evidence is available. The source-local absence proof is unverified."
+            if decision.state == "AVAILABLE_COMPLETE" else decision.reason
+        ),
+    )
+
+
 def build_availability_document(
     root: Path, stages: Iterable[dict[str, Any]], *, run_status: str,
     errors: Iterable[dict[str, Any]] = (), visibility_scope: str = "UNKNOWN",
     disabled_categories: Iterable[str] = (), mode_context: dict[str, Any] | None = None,
-    source_identity: dict[str, Any] | None = None,
+    source_identity: dict[str, Any] | None = None, sql_agent_status: str | None = None,
+    catalogue_query_evidence: dict[str, Any] | None = None, lifecycle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    manifest = {"stages": list(stages)}
+    manifest = {"stages": list(stages), "lifecycle": lifecycle, "catalogue_query_evidence": catalogue_query_evidence}
+    errors = tuple(errors)
     summary = {"status": run_status}
     categories: dict[str, dict[str, Any]] = {}
     disabled = set(disabled_categories)
     for category in CATEGORY_CONTRACTS:
-        if category in disabled:
+        if category == "sql_agent_jobs" and sql_agent_status is not None:
             paths, _stage = CATEGORY_CONTRACTS[category]
-            decision = EvidenceAvailability("SKIPPED_BY_MODE", "Category disabled by resolved run configuration.", "resolved-configuration", any((root / path).is_file() for path in paths), False, False, visibility_scope)
+            present = any(is_artifact_file(root / path) for path in paths)
+            state = (
+                "AVAILABLE_PARTIAL" if sql_agent_status == "COLLECTED" and present
+                else "SKIPPED_BY_MODE" if sql_agent_status in AGENT_SKIP_REASONS
+                else "INACCESSIBLE" if sql_agent_status in {"ACCESS_DENIED", "IDENTITY_MISMATCH"}
+                else "NOT_AVAILABLE" if sql_agent_status == "SERVER_UNSUPPORTED"
+                else "FAILED"
+            )
+            decision = EvidenceAvailability(
+                state, sql_agent_status, AGENT_EVIDENCE_SCHEMA,
+                present, False, state == "AVAILABLE_PARTIAL", visibility_scope,
+            )
+        elif category in disabled:
+            paths, _stage = CATEGORY_CONTRACTS[category]
+            decision = EvidenceAvailability("SKIPPED_BY_MODE", "Category disabled by resolved run configuration.", "resolved-configuration", any(is_artifact_file(root / path) for path in paths), False, False, visibility_scope)
         else:
             decision = infer_availability(
                 root, category, manifest, summary, errors, visibility_scope,
                 producer_context=True, mode_context=mode_context,
+            )
+        if catalogue_query_evidence is not None and source_identity is not None:
+            decision = qualify_absence(
+                decision, root, category, manifest=manifest, identity=source_identity, verified=True, errors=errors,
             )
         categories[category] = {
             **decision.as_dict(),
@@ -639,6 +745,7 @@ def coerce_availability(value: Any) -> EvidenceAvailability:
         identity_coverage = value.get("identity_coverage")
         row_evidence = value.get("row_evidence")
         query_context = value.get("query_context")
+        absence_evidence = value.get("absence_evidence")
         return EvidenceAvailability(
             state, str(value.get("reason") or "No reason recorded."), str(value.get("provenance") or "unknown"),
             bool(value.get("artifact_present")), bool(value.get("absence_supported", state in COMPLETE_STATES)),
@@ -646,5 +753,6 @@ def coerce_availability(value: Any) -> EvidenceAvailability:
             dict(identity_coverage) if isinstance(identity_coverage, dict) else {},
             tuple(dict(item) for item in row_evidence) if isinstance(row_evidence, list) and all(isinstance(item, dict) for item in row_evidence) else (),
             dict(query_context) if isinstance(query_context, dict) else {},
+            dict(absence_evidence) if isinstance(absence_evidence, dict) else {},
         )
     return EvidenceAvailability("UNKNOWN_LEGACY", "Availability was not supplied.", "default", False)

@@ -12,14 +12,19 @@ import re
 from typing import Any, Iterable
 
 from .. import __version__
+from ..artifact_access import ArtifactTree
+from ..run_admission import checksum_records, inventory_names
 from ..contracts import EXTRA_OUTPUTS, REQUIRED_OUTPUTS
 from ..comparison.availability import build_availability_document
 from ..comparison.source_identity import build_source_identity
+from ..comparison.coverage import coverage_document
 from ..evidence_safety import audit_run_evidence
 from ..inventory import safe_path_component
-from ..lineage.agent import SQL_AGENT_PIPELINE_HEADERS, SQL_AGENT_REFERENCE_HEADERS
+from ..agent_evidence import (
+    AGENT_EVIDENCE_SCHEMA, AGENT_OBJECT_DOC_MARKER, JOB_HEADERS, SQL_AGENT_PIPELINE_HEADERS, SQL_AGENT_REFERENCE_HEADERS,
+)
 from ..metadata.support import FEATURE_SUPPORT_HEADERS
-from ..programmable_queries import PROGRAMMABLE_QUERIES, SQL_AGENT_QUERY
+from ..programmable_queries import PROGRAMMABLE_QUERIES, SQL_AGENT_QUERIES
 from ..queries import METADATA_QUERIES, QUERIES, SECURITY_METADATA_QUERIES
 from ..runtime import (
     ERROR_COLUMNS,
@@ -35,7 +40,24 @@ from ..runtime import (
 class ReportingStagesMixin:
     """Object documentation, reports, control files, and manifests."""
 
+    def _data_read_safety_coverage(self) -> dict[str, object]:
+        denial_statuses = (
+            "SKIPPED_UNSAFE_OR_UNPROVEN_DATA_DEPENDENCY", "SKIPPED_EXTERNAL_OR_OPAQUE_VIEW_DEPENDENCY",
+        )
+        statuses = {
+            "exact_counts": ("table_shape", "exact_count_status"),
+            "column_profiles": ("column_profile", "profile_status"),
+            "samples": ("sample_index", "status"),
+            "relationships": ("relationship_cardinality", "validation_status"),
+        }
+        denied = {
+            name: sum(str(row.get(field) or "").startswith(denial_statuses) for row in self.data.get(category, ()))
+            for name, (category, field) in statuses.items()
+        }
+        return {"state": "PARTIAL" if any(denied.values()) else "NO_PROOF_DENIAL_RECORDED", "proof_denials": denied}
+
     def _snapshot_integrity(self) -> None:
+        artifact_tree = ArtifactTree(self.root)
         lifecycle = self.lifecycle_snapshot()
         summary_status = str(lifecycle["legacy_status"])
         failed_stage_count = len(lifecycle["failed_stage_ids"])
@@ -48,7 +70,24 @@ class ReportingStagesMixin:
             database_rows[0] if database_rows else {},
             database_name=self.database,
         )
+        identity_observed = (
+            self.comparison_identity_observed and len(identity_rows) == len(database_rows) == 1
+            and database_rows[0].get("database_name") == self.database
+        )
+        catalogue_evidence = coverage_document(
+            source_identity, self.comparison_catalogue_observations if identity_observed else {},
+        )
+        if not identity_observed:
+            catalogue_evidence["identity_query_sha256"] = None
+        agent_status = self.data.get("sql_agent_status", (
+            "MODE_DISABLED" if not self.mode_policy.pipeline_metadata
+            else "DISABLED" if not self.settings.discover_sql_agent_jobs
+            else "NOT_REACHED"
+        ))
+        agent_evidence = {"schema_version": AGENT_EVIDENCE_SCHEMA, "status": agent_status}
         run_summary = {
+            "sql_agent_evidence": agent_evidence,
+            "data_read_safety": self._data_read_safety_coverage(),
             "run_id": self.run_id, "database": self.database, "server_alias": self.settings.sanitized()["server"],
             "timestamp_utc": datetime.now(timezone.utc).isoformat(), "mode": self.settings.discovery_mode,
             "status": summary_status, "tool_version": __version__,
@@ -71,7 +110,7 @@ class ReportingStagesMixin:
             "completion_coverage": lifecycle["completion_coverage"],
             "error_count": failed_stage_count,
             "warning_count": warning_count,
-            "warning_error_count": len(self.errors), "file_count_before_manifest": sum(1 for path in self.root.rglob("*") if path.is_file()),
+            "warning_error_count": len(self.errors), "file_count_before_manifest": len(inventory_names(artifact_tree)),
         }
         _json(self.artifact("run_summary.json"), run_summary)
         _json(self.root / "00_Run_Metadata" / "RUN_LIFECYCLE.json", lifecycle)
@@ -83,7 +122,8 @@ class ReportingStagesMixin:
                 self.root, self.status, run_status=summary_status, errors=self.errors,
                 visibility_scope=visibility_scope,
                 source_identity=source_identity,
-                disabled_categories=(() if self.settings.discover_sql_agent_jobs else ("sql_agent_jobs",)),
+                sql_agent_status=agent_status,
+                catalogue_query_evidence=catalogue_evidence, lifecycle=lifecycle,
                 mode_context={
                     "mode": self.settings.discovery_mode,
                     "profile_row_threshold": self.mode_policy.profile_row_threshold,
@@ -92,7 +132,7 @@ class ReportingStagesMixin:
                 },
             ),
         )
-        files_before = sorted(path.relative_to(self.root).as_posix() for path in self.root.rglob("*") if path.is_file())
+        files_before = inventory_names(artifact_tree)
         manifest_path = self.artifact("manifest.json"); checksum_path = self.artifact("checksums.sha256")
         package_names = ("pyodbc", "python-dotenv", "pytest", "pandas", "sqlparse", "networkx", "jinja2")
         packages = {}
@@ -104,8 +144,9 @@ class ReportingStagesMixin:
             "run_id": self.run_id, "timestamp_utc": datetime.now(timezone.utc).isoformat(),
             "tool": "mssql-database-documenter", "tool_version": __version__, "database": self.database,
             "python_version": platform.python_version(), "platform": platform.platform(), "packages": packages,
-            "odbc_driver": self.settings.driver, "sql_server_capabilities": server_rows,
+            "odbc_driver": self.settings.sanitized()["driver"], "sql_server_capabilities": server_rows,
             "configuration": self.resolved_configuration(), "stages": self.status,
+            "catalogue_query_evidence": catalogue_evidence,
             "lifecycle": lifecycle,
             "resolved_mode_policy": self.mode_policy.as_dict(),
             "run_kind": lifecycle["run_kind"],
@@ -118,13 +159,12 @@ class ReportingStagesMixin:
             "expected_stage_plan": lifecycle["expected_stage_plan"],
             "expected_stage_count": lifecycle["expected_stage_count"],
             "warnings": [item["sanitized_message"] for item in self.errors], "errors": len(self.errors),
+            "sql_agent_evidence": agent_evidence,
             "files": sorted(set(files_before + [manifest_path.relative_to(self.root).as_posix(), checksum_path.relative_to(self.root).as_posix()])),
             "git_export": [],  # Export is a separate explicit CLI/Web operation in v3.
         }
         _json(manifest_path, manifest)
-        lines = []
-        for path in sorted(path for path in self.root.rglob("*") if path.is_file() and path != checksum_path):
-            lines.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(self.root).as_posix()}")
+        lines = checksum_records(artifact_tree, manifest["files"], exclude=checksum_path.relative_to(self.root).as_posix())
         checksum_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def finalize(self) -> None:
@@ -190,6 +230,10 @@ class ReportingStagesMixin:
             f"- Dependency/lineage edges: {len(self.data.get('lineage', []))}", f"- Relationship cardinality rows: {len(self.data.get('relationship_cardinality', []))}", "",
             "## Shortfalls and limitations", "",
         ]
+        read_coverage = self._data_read_safety_coverage()
+        if read_coverage["state"] == "PARTIAL":
+            denials = read_coverage["proof_denials"]
+            lines.extend(f"- User-data read proof denied for {count} {name.replace('_', ' ')} item(s)." for name, count in denials.items() if count)
         if self.errors:
             lines.extend(f"- Prompt {item['prompt']} / {item['stage']} / `{item.get('schema_name')}.{item.get('object_name')}`: {item['impact']} ({item['continuation']})" for item in self.errors)
         else:
@@ -211,7 +255,7 @@ class ReportingStagesMixin:
             "diagram_has_no_metadata_placeholder": "metadata_placeholder" not in self.artifact("FULL_ER_DIAGRAM.md").read_text(encoding="utf-8"),
             "comparison_engine_available": callable(__import__("mssql_database_documenter.comparison", fromlist=["compare_run_paths"]).compare_run_paths),
             "required_outputs_present": not [name for name, folder in REQUIRED_OUTPUTS.items() if not (self.root / folder / name).is_file()],
-            "all_registered_sql_safe": all(_safe(query.sql) for query in QUERIES + METADATA_QUERIES + SECURITY_METADATA_QUERIES + PROGRAMMABLE_QUERIES + (SQL_AGENT_QUERY,)),
+            "all_registered_sql_safe": all(_safe(query.sql) for query in QUERIES + METADATA_QUERIES + SECURITY_METADATA_QUERIES + PROGRAMMABLE_QUERIES + SQL_AGENT_QUERIES),
         }
         if not all(semantic_checks.values()):
             raise RuntimeError(f"Final semantic acceptance checks failed: {semantic_checks}")
@@ -241,7 +285,7 @@ class ReportingStagesMixin:
             "# Final Code Review", "", "Overall result: **PASS**", "",
             "- Developer pytest invoked during discovery: no",
             f"- Runtime package files compiled and audited: {len(file_rows)}",
-            f"- Registered static SQL statements validated: {len(QUERIES + METADATA_QUERIES + SECURITY_METADATA_QUERIES + PROGRAMMABLE_QUERIES + (SQL_AGENT_QUERY,))}",
+            f"- Registered static SQL statements validated: {len(QUERIES + METADATA_QUERIES + SECURITY_METADATA_QUERIES + PROGRAMMABLE_QUERIES + SQL_AGENT_QUERIES)}",
             "- Database touched during this review: no", "- Mutation/admin/execution capability implemented: no", "",
             "## Current-run semantic invariants", "",
             "These checks inspect the current run and registered runtime contracts only; developer tests are a separate explicit `python main.py self-test` action.", "",
@@ -303,6 +347,7 @@ Git export is intentionally deferred until an explicit CLI/Web action. The expor
     def _ensure_contract_files(self) -> None:
         csv_headers = {
             "PIPELINE_CATALOGUE.csv": ("origin", "source", "transformation", "destination", "schedule", "classification", "confidence", "evidence_class"),
+            "SQL_AGENT_JOB_CATALOGUE.csv": JOB_HEADERS,
             "SQL_AGENT_STEP_REFERENCES.csv": SQL_AGENT_REFERENCE_HEADERS,
             "SQL_AGENT_PIPELINE_EDGES.csv": SQL_AGENT_PIPELINE_HEADERS,
             "MSSQL_FEATURE_SUPPORT_OVERVIEW.csv": FEATURE_SUPPORT_HEADERS,
@@ -320,8 +365,11 @@ Git export is intentionally deferred until an explicit CLI/Web action. The expor
         metrics = {"Tables": len(self.data.get("tables", [])), "Columns": len(self.data.get("columns", [])), "Views": len(self.data.get("views", [])), "Procedures": len(self.data.get("procedures", [])), "Lineage edges": len(self.data.get("lineage", [])), "Risks": len(self.data.get("risks", []))}
         cards = "".join(f"<div><strong>{value}</strong><span>{key}</span></div>" for key, value in metrics.items())
         links = (("Executive summary", "../01_Executive_Summary/MSSQL_EXECUTIVE_SUMMARY.md"), ("Table catalogue", "../04_Tables/TABLE_CATALOGUE.csv"), ("Column catalogue", "../05_Columns/COLUMN_CATALOGUE.csv"), ("Lineage", "../15_Lineage/LINEAGE_EDGES.csv"), ("Pipelines", "../16_Pipelines/PIPELINE_CATALOGUE.csv"), ("Risk register", "../18_Risks_Uncertainties/RISK_AND_UNCERTAINTY_REGISTER.csv"), ("Manifest", "../00_Run_Metadata/manifest.json"))
-        navigation = "".join(f"<li><a href='{href}'>{label}</a></li>" for label, href in links)
-        document = f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>MSSQL documentation - {safe_database}</title><style>body{{font:15px system-ui;margin:0;background:#f3f6fa;color:#172033}}header{{padding:4rem max(5vw,2rem);background:#14263d;color:white}}main{{padding:2rem max(5vw,2rem)}}.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1rem;margin-top:-3.5rem}}.cards div,section{{background:white;border:1px solid #dde3ec;border-radius:16px;padding:1.4rem}}.cards strong,.cards span{{display:block}}.cards strong{{font-size:2rem;color:#1769e0}}section{{margin-top:1.5rem}}a{{color:#1769e0}}li{{margin:.6rem 0}}</style></head><body><header><small>READ-ONLY EVIDENCE REPORT</small><h1>{safe_database}</h1><p>Styled navigation supplements canonical CSV, JSON, Markdown and checksums; it does not replace them.</p></header><main><div class='cards'>{cards}</div><section><h2>Full evidence</h2><ul>{navigation}</ul><p>Use the local Web UI for safe rendering, pagination, search, raw view and downloads.</p></section></main></body></html>"""
+        navigation = "".join(
+            f"<li><a href='{href}'>{label}</a>{' (private machine CSV)' if href.endswith('.csv') else ''}</li>"
+            for label, href in links
+        )
+        document = f"""<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>MSSQL documentation - {safe_database}</title><style>body{{font:15px system-ui;margin:0;background:#f3f6fa;color:#172033}}header{{padding:4rem max(5vw,2rem);background:#14263d;color:white}}main{{padding:2rem max(5vw,2rem)}}.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1rem;margin-top:-3.5rem}}.cards div,section{{background:white;border:1px solid #dde3ec;border-radius:16px;padding:1.4rem}}.cards strong,.cards span{{display:block}}.cards strong{{font-size:2rem;color:#1769e0}}section{{margin-top:1.5rem}}a{{color:#1769e0}}li{{margin:.6rem 0}}</style></head><body><header><small>READ-ONLY EVIDENCE REPORT</small><h1>{safe_database}</h1><p>Styled navigation supplements canonical CSV, JSON, Markdown and checksums; it does not replace them.</p></header><main><div class='cards'>{cards}</div><section><h2>Full evidence</h2><ul>{navigation}</ul><p>Use the local dashboard to preview private machine CSVs or download a spreadsheet presentation.</p></section></main></body></html>"""
         path = self.artifact("MSSQL_DOCUMENTATION_REPORT.html"); path.parent.mkdir(parents=True, exist_ok=True); path.write_text(document, encoding="utf-8")
 
     def _narratives(self) -> None:
@@ -434,7 +482,7 @@ Git export is intentionally deferred until an explicit CLI/Web action. The expor
             risks = [row for row in self.data.get("risks", []) if str(row.get("object_context") or "").startswith(key)]
             shape = shapes.get(key, {}); size = sizes.get(key, {})
             lines = [
-                f"# Table `{schema}.{obj}`", "",
+                AGENT_OBJECT_DOC_MARKER, "", f"# Table `{schema}.{obj}`", "",
                 "Catalog identity and physical metadata are **FACT**. Purpose and structural category are explicitly labelled as inference.", "",
                 "## Identity and inferred purpose", "",
                 f"- Object ID: `{table.get('object_id', '')}`", f"- Created: `{table.get('create_date', '')}`", f"- Modified: `{table.get('modify_date', '')}`",
@@ -470,7 +518,7 @@ Git export is intentionally deferred until an explicit CLI/Web action. The expor
                 object_pipelines = [item for item in self.data.get("pipelines", []) if f"{schema}.{obj}" in {str(item.get("origin") or ""), str(item.get("source") or ""), str(item.get("destination") or "")}]
                 object_risks = [item for item in self.data.get("risks", []) if str(item.get("object_context") or "").startswith(f"{schema}.{obj}")]
                 lines = [
-                    f"# {category[:-1].title()} `{schema}.{obj}`", "",
+                    AGENT_OBJECT_DOC_MARKER, "", f"# {category[:-1].title()} `{schema}.{obj}`", "",
                     "Metadata is **FACT**; logic descriptions are **STATIC ANALYSIS** and do not prove runtime use.", "",
                     "## Identity and static-analysis flags", "",
                     f"- Definition fingerprint: `{row.get('definition_sha256', '')}`",

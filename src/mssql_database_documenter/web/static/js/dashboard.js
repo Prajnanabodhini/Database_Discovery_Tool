@@ -48,10 +48,18 @@
   async function start(action, confirmHeavy) {
     if (confirmHeavy && !confirm("Full read-only profiling can consume database resources even though it cannot modify data. Continue?")) return;
     const database = document.getElementById("database-select").value;
+    const agent = document.getElementById("include-sql-agent");
+    const eligible = ["metadata+logic", "safe-profile", "full-readonly"].includes(action);
+    const include_sql_agent = Boolean(agent?.checked && eligible);
+    if (include_sql_agent && !database) {
+      log.textContent = "Select one database for SQL Agent metadata.";
+      return;
+    }
+    if (agent) agent.checked = false;
     const response = await fetch("/api/jobs/" + encodeURIComponent(action), {
       method: "POST",
       headers: {"Content-Type": "application/json", "X-CSRF-Token": token},
-      body: JSON.stringify(database ? {database} : {})
+      body: JSON.stringify({...(database ? {database} : {}), include_sql_agent})
     });
     const value = await response.json();
     if (!response.ok) {

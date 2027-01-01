@@ -27,7 +27,7 @@ from mssql_database_documenter.lineage.static_sql import (
 from mssql_database_documenter.profiling.read_safety import evaluate_data_read_safety
 from mssql_database_documenter.report_regeneration import regenerate_reports
 from mssql_database_documenter.runtime import write_csv, write_json, write_markdown
-from mssql_database_documenter.web.app import create_app
+from web_test_support import csrf_headers, make_operator_app, signed_in_client
 
 
 def _digest(value: str) -> str:
@@ -213,16 +213,13 @@ class CrossDomainIntegrationTests(unittest.TestCase):
                 patch("mssql_database_documenter.connection.connect", side_effect=AssertionError("database connection attempted")) as connect,
                 patch.object(socket.socket, "connect", side_effect=AssertionError("network socket attempted")) as network,
             ):
-                app = create_app(settings=settings, testing=True)
-                client = app.test_client()
-                client.get("/")
-                with client.session_transaction() as session:
-                    token = session["csrf_token"]
+                app = make_operator_app(settings=settings, testing=True)
+                client = signed_in_client(app)
                 runs = client.get("/api/runs").get_json()["runs"]
                 refs = [item["ref"] for item in sorted(runs, key=lambda item: item["database"]) if item["database"] in {"SchoolA", "SchoolB"}]
                 response = client.post(
                     "/api/compare", json={"runs": refs, "export": True},
-                    headers={"X-CSRF-Token": token},
+                    headers=csrf_headers(client),
                 )
                 self.assertEqual(response.status_code, 200)
                 payload = response.get_json()

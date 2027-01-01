@@ -81,6 +81,7 @@ def build_source_identity(
         "coverage_evidence": {
             "state": coverage_state,
             "permissions": permissions,
+            "database_owner_context": _permission(connection_identity.get("is_database_owner_context")),
             "fingerprint_sha256": coverage_fingerprint,
             "interpretation": "Capability observations plus category evidence are required; this is not global completeness proof.",
         },
@@ -95,7 +96,13 @@ def coerce_source_identity(value: Any, *, database_name: str = "UNKNOWN") -> dic
         coverage = value.get("coverage_evidence") if isinstance(value.get("coverage_evidence"), dict) else {}
         permissions = coverage.get("permissions") if isinstance(coverage.get("permissions"), dict) else {}
         coverage_state = str(coverage.get("state") or "UNKNOWN").upper()
-        if coverage_state not in {"CAPABILITY_OBSERVED", "LIMITED", "UNKNOWN"}:
+        normalized_permissions = {
+            "view_definition": _permission(permissions.get("view_definition")),
+            "database_select": _permission(permissions.get("database_select")),
+        }
+        if "DENIED" in normalized_permissions.values():
+            coverage_state = "LIMITED"
+        elif coverage_state != "CAPABILITY_OBSERVED" or set(normalized_permissions.values()) != {"GRANTED"}:
             coverage_state = "UNKNOWN"
         collation = str(value.get("database_collation") or "")
         return {
@@ -117,10 +124,8 @@ def coerce_source_identity(value: Any, *, database_name: str = "UNKNOWN") -> dic
             },
             "coverage_evidence": {
                 "state": coverage_state,
-                "permissions": {
-                    "view_definition": _permission(permissions.get("view_definition")),
-                    "database_select": _permission(permissions.get("database_select")),
-                },
+                "permissions": normalized_permissions,
+                "database_owner_context": _permission(coverage.get("database_owner_context")),
                 "fingerprint_sha256": _digest(coverage.get("fingerprint_sha256")),
                 "interpretation": "Capability observations plus category evidence are required; this is not global completeness proof.",
             },
@@ -140,6 +145,7 @@ def coerce_source_identity(value: Any, *, database_name: str = "UNKNOWN") -> dic
         },
         "coverage_evidence": {
             "state": "UNKNOWN", "permissions": {}, "fingerprint_sha256": "",
+            "database_owner_context": "UNKNOWN",
             "interpretation": "Legacy evidence cannot establish comparable completeness.",
         },
     }
@@ -150,9 +156,18 @@ def _timestamp(value: Any) -> datetime | None:
     if not text:
         return None
     try:
-        return datetime.fromisoformat(text)
-    except ValueError:
+        parsed = datetime.fromisoformat(text)
+        return parsed if parsed.utcoffset() is not None else None
+    except (ValueError, OverflowError):
         return None
+
+
+def _window(value: Any) -> tuple[datetime | None, datetime | None]:
+    if not isinstance(value, dict):
+        instant = _timestamp(value)
+        return instant, instant
+    start, end = _timestamp(value.get("started_utc")), _timestamp(value.get("finished_utc"))
+    return (start, end) if start and end and start <= end else (None, None)
 
 
 def pair_context(
@@ -164,19 +179,28 @@ def pair_context(
     left_key = str(left_identity.get("source_identity_sha256") or "")
     right_key = str(right_identity.get("source_identity_sha256") or "")
     both_known = left_identity.get("state") == right_identity.get("state") == "KNOWN"
-    same_source = bool(both_known and left_key and left_key == right_key)
-    distinct_sources = bool(both_known and left_key and right_key and left_key != right_key)
-    left_time = _timestamp(left_timestamp)
-    right_time = _timestamp(right_timestamp)
-    temporal = bool(same_source and left_time and right_time and left_time < right_time)
+    same_location = (
+        left_identity["instance_identity_sha256"], left_identity["database_name"],
+    ) == (
+        right_identity["instance_identity_sha256"], right_identity["database_name"],
+    )
+    same_source = both_known and left_key == right_key and same_location
+    distinct_sources = both_known and left_key != right_key and not same_location
+    _, left_end = _window(left_timestamp)
+    right_start, _ = _window(right_timestamp)
+    time_ordered = bool(same_source and left_end and right_start and left_end < right_start)
     left_coverage = left_identity.get("coverage_evidence") or {}
     right_coverage = right_identity.get("coverage_evidence") or {}
     coverage_compatible = bool(
         same_source
+        and isinstance(left, dict) and left.get("verified_catalogue_scope") is True
+        and isinstance(right, dict) and right.get("verified_catalogue_scope") is True
         and left_coverage.get("state") == right_coverage.get("state") == "CAPABILITY_OBSERVED"
+        and left_coverage.get("database_owner_context") == right_coverage.get("database_owner_context") == "GRANTED"
         and left_coverage.get("fingerprint_sha256")
         and left_coverage.get("fingerprint_sha256") == right_coverage.get("fingerprint_sha256")
     )
+    temporal = time_ordered and coverage_compatible
     intent = (
         "SAME_SOURCE_HISTORY" if temporal
         else "SAME_SOURCE_STRUCTURAL_UNORDERED" if same_source
@@ -191,12 +215,13 @@ def pair_context(
         "same_source": same_source,
         "distinct_sources": distinct_sources,
         "temporal": temporal,
+        "time_ordered": time_ordered,
         "coverage_compatible": coverage_compatible,
         "identity_mapping": "EXACT_LOGICAL_IDENTIFIERS",
         "reason": (
-            "Known durable source identity and increasing timestamps establish source history."
+            "Known source, ordered capture windows and compatible catalogue scope support category-qualified history."
             if temporal else
-            "Known durable source identity matches, but increasing temporal order is not established."
+            "Known source identity matches. Capture order or compatible verified catalogue scope is unproved."
             if same_source else
             "Known durable source identities differ; comparison is structural and non-causal."
             if distinct_sources else

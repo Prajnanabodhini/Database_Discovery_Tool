@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock
 
+from read_safety_test_support import observe_fixture_catalogues
+
 from mssql_database_documenter.config import Settings
 from mssql_database_documenter.fullrun import SequentialRun
 from mssql_database_documenter.mode_policy import (
@@ -98,6 +100,7 @@ class ModePolicyTests(unittest.TestCase):
                 [{"total_rows": 2_000_000, "non_null_count": 2_000_000, "distinct_count": 1, "minimum_value": "1", "maximum_value": "1", "zero_count": 0, "negative_count": 0, "average_numeric": 1, "standard_deviation_numeric": 0}],
                 [{"value": "1", "value_count": 2_000_000}],
             ])
+            observe_fixture_catalogues(full)
             full.prompt07_profile()
             self.assertEqual(full.data["column_profile"][0]["profile_status"], "PROFILED")
             self.assertEqual(full.fetch_dynamic.call_count, 2)
@@ -126,6 +129,7 @@ class ModePolicyTests(unittest.TestCase):
             )
             full.data = profile_data(10)
             full.fetch_dynamic = MagicMock(return_value=[{"exact_rows": 11}])
+            observe_fixture_catalogues(full)
             full.prompt06_size_shape()
             full.fetch_dynamic.assert_called_once()
             self.assertEqual(full.data["table_shape"][0]["row_count_type"], "EXACT")

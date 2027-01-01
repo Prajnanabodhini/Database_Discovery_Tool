@@ -149,6 +149,8 @@ class InventoryTests(unittest.TestCase):
             output_root = Path(temp_dir) / "output"
             settings = Settings(server="sql01", databases=("School",), output_root=output_root)
             connection = MagicMock()
+            connection.cursor.return_value.description = [("database_name",)]
+            connection.cursor.return_value.fetchall.return_value = [("School",)]
             with patch("mssql_database_documenter.inventory.connect") as connect_mock, patch(
                 "mssql_database_documenter.inventory._fetch", return_value=[],
             ):
@@ -182,7 +184,10 @@ class InventoryTests(unittest.TestCase):
             with patch("mssql_database_documenter.inventory.connect") as connect_mock, patch(
                 "mssql_database_documenter.inventory._fetch", side_effect=fetch,
             ):
-                connect_mock.return_value.__enter__.return_value = MagicMock()
+                connection = MagicMock()
+                connection.cursor.return_value.description = [("database_name",)]
+                connection.cursor.return_value.fetchall.return_value = [("School",)]
+                connect_mock.return_value.__enter__.return_value = connection
                 result = run_inventory(settings, "School")
             summary = json.loads(result.run_directory.joinpath(
                 "00_Run_Metadata", "run_summary.json",

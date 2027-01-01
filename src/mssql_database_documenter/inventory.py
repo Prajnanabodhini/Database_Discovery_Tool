@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import csv
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import hashlib
 import json
 from pathlib import Path
 import platform
@@ -13,10 +11,12 @@ import re
 from typing import Iterable
 
 from . import __version__
+from .artifact_access import ArtifactTree
+from .run_admission import checksum_records, inventory_names
 from .config import Settings
 from .metadata.support import FEATURE_SUPPORT_HEADERS, feature_support_markdown, is_unsupported_metadata_error, support_record
 from .mode_policy import resolve_mode_policy
-from .connection import connect
+from .connection import connect, connection_probe, read_connection_identity
 from .lifecycle import evaluate_lifecycle, inventory_stage_plan
 from .path_safety import (
     UnsafeDestinationError,
@@ -27,6 +27,7 @@ from .path_safety import (
 from .queries import METADATA_QUERIES, SECURITY_METADATA_QUERIES, QuerySpec
 from .redaction import redact_text
 from .safety import ReadOnlyCursor, validate_read_only_sql
+from .csv_contract import write_table as _write_csv
 
 
 OUTPUT_FOLDERS = (
@@ -84,15 +85,6 @@ def _new_run_directory(output_root: Path, database: str) -> tuple[str, Path]:
         # Reserve only the truthful run root. Evidence subfolders are created
         # by their writers when the corresponding stage produces them.
         return leaf.removeprefix("run_"), resolved
-
-
-def _write_csv(path: Path, columns: Iterable[str], rows: list[dict[str, object]]) -> None:
-    headers = list(columns)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=headers, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(rows)
 
 
 def _fetch(cursor: ReadOnlyCursor, query: QuerySpec) -> list[dict[str, object]]:
@@ -223,11 +215,8 @@ def _write_manifest_and_checksums(
     lifecycle_path.write_text(
         json.dumps(lifecycle, indent=2, default=str) + "\n", encoding="utf-8"
     )
-    existing = sorted(
-        path.relative_to(run_directory).as_posix()
-        for path in run_directory.rglob("*")
-        if path.is_file()
-    )
+    artifact_tree = ArtifactTree(run_directory)
+    existing = inventory_names(artifact_tree)
     files = sorted(set(existing + [
         manifest_path.relative_to(run_directory).as_posix(),
         checksum_path.relative_to(run_directory).as_posix(),
@@ -260,10 +249,7 @@ def _write_manifest_and_checksums(
         "files": files,
     }
     manifest_path.write_text(json.dumps(manifest, indent=2, default=str) + "\n", encoding="utf-8")
-    lines = []
-    for path in sorted(path for path in run_directory.rglob("*") if path.is_file() and path != checksum_path):
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        lines.append(f"{digest}  {path.relative_to(run_directory).as_posix()}")
+    lines = checksum_records(artifact_tree, files, exclude=checksum_path.relative_to(run_directory).as_posix())
     checksum_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -329,6 +315,8 @@ def run_inventory(settings: Settings, database: str) -> InventoryResult:
     metadata_started_utc = ""
     try:
         with connect(settings, database) as connection:
+            with connection_probe(connection) as cursor:
+                read_connection_identity(cursor, database)
             connection_established = True
             metadata_started_utc = datetime.now(timezone.utc).isoformat()
             running_stages = [
@@ -344,7 +332,6 @@ def run_inventory(settings: Settings, database: str) -> InventoryResult:
                     _write_csv(run_directory / query.output_folder / query.output_name, query.columns, [])
                     support_rows.append(support_record(query, row_count=0, state="DISABLED"))
 
-            cursor = ReadOnlyCursor(connection.cursor())
             for query in attempted_queries:
                 output_path = run_directory / query.output_folder / query.output_name
                 try:

@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import json
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path
 import sys
 
 from . import __version__
 from .config import ConfigurationError, Settings
 from .mode_policy import resolve_mode_policy
-from .programmable_queries import PROGRAMMABLE_QUERIES, SQL_AGENT_QUERY
+from .programmable_queries import PROGRAMMABLE_QUERIES, SQL_AGENT_QUERIES
 from .queries import METADATA_QUERIES, QUERIES, SECURITY_METADATA_QUERIES, get_query
 from .redaction import redact_text
-from .safety import ReadOnlyCursor, UnsafeSqlError, validate_read_only_sql
+from .safety import validate_registered_sql
+
+
+_STAGED_DISCOVERY = {
+    "programmable-objects": ("05", "metadata+logic"),
+    "profile": ("09", "safe-profile"),
+    "relationships": ("10", "safe-profile"),
+    "pipelines": ("11", "metadata+logic"),
+    "lineage": ("12", "metadata+logic"),
+}
 
 
 def _operation_result(stage: str, roots: list[Path]) -> dict[str, object]:
@@ -27,14 +37,18 @@ def _operation_result(stage: str, roots: list[Path]) -> dict[str, object]:
             runs.append({
                 "run_directory": str(root),
                 "run_status": summary.get("terminal_state", "UNKNOWN_LEGACY"),
+                "run_kind": summary.get("run_kind"),
+                "intended_operation": summary.get("intended_operation"),
                 "operation_status": summary.get("operation_status", "UNKNOWN"),
                 "discovery_completeness": summary.get("discovery_completeness", "UNKNOWN"),
                 "completion_coverage": summary.get("completion_coverage", "UNKNOWN"),
                 "stop_reason": summary.get("stop_reason", ""),
+                "sql_agent_evidence": summary.get("sql_agent_evidence"),
             })
         except (OSError, ValueError, json.JSONDecodeError):
             runs.append({
                 "run_directory": str(root), "run_status": "UNKNOWN_LEGACY",
+                "run_kind": None, "intended_operation": None,
                 "operation_status": "UNKNOWN", "discovery_completeness": "UNKNOWN",
                 "completion_coverage": "UNKNOWN", "stop_reason": "RUN_SUMMARY_UNAVAILABLE",
             })
@@ -64,6 +78,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mssql-documenter")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--env-file", type=Path, default=Path(".env"))
+    parser.add_argument("--include-sql-agent", action="store_true", help="Request the owner-approved SQL Agent scope for one explicitly selected database")
     parser.add_argument("--database", help="Process one exact database identity from the configured allowlist")
     parser.add_argument("--mode", choices=("metadata", "metadata+logic", "safe-profile", "full-readonly"), help="Override DISCOVERY_MODE for this run")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -90,32 +105,25 @@ def _parser() -> argparse.ArgumentParser:
 
 def _load_output_run(reference: str, output_root: Path):
     """Resolve one contained manifested output run without touching MSSQL."""
+    from .artifact_access import ArtifactAccessError, ArtifactTree, contained_parts, local_path, relative_parts
     from .comparison import load_run
 
-    root = output_root.resolve(strict=True)
+    root = local_path(output_root)
     if reference.startswith("output:"):
-        relative = reference.removeprefix("output:")
-        pure = PurePosixPath(relative.replace(chr(92), "/"))
-        if (
-            not relative or pure.is_absolute() or PureWindowsPath(relative).is_absolute()
-            or ".." in pure.parts
-        ):
-            raise ConfigurationError("Invalid or unsafe output run reference")
-        candidate = (root / Path(*pure.parts)).resolve(strict=True)
+        candidate = root.joinpath(*relative_parts(reference.removeprefix("output:")))
     else:
-        supplied = Path(reference)
-        if supplied.is_absolute() or PureWindowsPath(reference).is_absolute():
-            candidate = supplied.resolve(strict=True)
-        else:
-            direct = supplied.resolve(strict=False)
-            candidate = (
-                direct.resolve(strict=True)
-                if direct.exists()
-                else (root / supplied).resolve(strict=True)
-            )
+        candidate = local_path(reference)
+        if not Path(reference).is_absolute():
+            try:
+                relative = contained_parts(root, candidate)
+                ArtifactTree(root).metadata(Path(*relative))
+            except (FileNotFoundError, ArtifactAccessError):
+                candidate = root.joinpath(*relative_parts(reference))
     try:
-        candidate.relative_to(root)
-    except ValueError as exc:
+        relative = contained_parts(root, candidate)
+        if not relative:
+            raise ArtifactAccessError("Select one contained run")
+    except ArtifactAccessError as exc:
         raise ConfigurationError("Selected report source is outside OUTPUT_ROOT") from exc
     return load_run(candidate, label=reference, origin="output")
 
@@ -147,35 +155,42 @@ def _regenerate_reports_command(settings: Settings, reference: str) -> int:
 
 def _dry_run(settings: Settings) -> int:
     validated = []
-    for query in QUERIES + METADATA_QUERIES + SECURITY_METADATA_QUERIES + PROGRAMMABLE_QUERIES + (SQL_AGENT_QUERY,):
-        validate_read_only_sql(query.sql)
+    for query in QUERIES + METADATA_QUERIES + SECURITY_METADATA_QUERIES + PROGRAMMABLE_QUERIES + SQL_AGENT_QUERIES:
+        validate_registered_sql(query.sql)
         validated.append({"name": query.name, "stage": query.stage, "status": "SAFE"})
     policy = resolve_mode_policy(settings)
     configuration = {**settings.sanitized(), "resolved_mode_policy": policy.as_dict()}
-    print(json.dumps({"status": "PASS", "connection_attempted": False, "queries": validated, "configuration": configuration}, indent=2))
+    print(json.dumps({
+        "status": "PASS", "connection_attempted": False, "transport_verification": "NOT_TESTED",
+        "queries": validated, "configuration": configuration,
+    }, indent=2))
     return 0
 
 
 def _test_connection(settings: Settings) -> int:
-    from .connection import connect
+    from .connection import connect, connection_probe, read_connection_identity
 
     settings.validate_for_connection()
     results: list[dict[str, object]] = []
     for database in settings.selected_databases(required=True):
-        with connect(settings, database) as connection:
-            cursor = ReadOnlyCursor(connection.cursor())
+        with connect(settings, database) as connection, connection_probe(connection) as cursor:
             for query_name in ("connection_identity", "server_capabilities", "database_capabilities"):
-                query = get_query(query_name)
-                cursor.execute(query.sql)
-                columns = [description[0] for description in cursor.description]
-                rows = [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
+                if query_name == "connection_identity":
+                    rows = read_connection_identity(cursor, database)
+                else:
+                    cursor.execute(get_query(query_name).sql)
+                    columns = [description[0] for description in cursor.description]
+                    rows = [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
                 for row in rows:
-                    if settings.sanitize_server_name and "server_name" in row:
+                    if "server_name" in row:
                         row["server_name"] = "[SANITIZED]"
                     if "login_name" in row:
                         row["login_name"] = "[REDACTED]"
                 results.append({"database": database, "query": query_name, "rows": rows})
-    print(json.dumps({"status": "PASS", "configuration": settings.sanitized(), "results": results}, indent=2, default=str))
+    print(json.dumps({
+        "status": "PASS", "transport_verification": "ODBC_CONNECTION_ESTABLISHED",
+        "configuration": settings.sanitized(), "results": results,
+    }, indent=2, default=str))
     return 0
 
 
@@ -184,6 +199,14 @@ def main(argv: list[str] | None = None) -> int:
     settings: Settings | None = None
     try:
         settings = Settings.from_environment(dotenv_path=args.env_file).with_database_override(args.database).with_mode_override(args.mode)
+        stage = _STAGED_DISCOVERY.get(args.command)
+        if stage is not None and args.mode is None:
+            settings = settings.with_mode_override(stage[1])
+        if args.include_sql_agent:
+            eligible = stage is not None or args.command in {"all", "discover-and-report"}
+            if not eligible or args.database is None or not resolve_mode_policy(settings).pipeline_metadata:
+                raise ConfigurationError("SQL Agent intent requires an eligible discovery action and one explicit database")
+            settings = replace(settings, sql_agent_requested=True)
         if args.command == "dry-run":
             return _dry_run(settings)
         if args.command == "test-connection":
@@ -217,20 +240,10 @@ def main(argv: list[str] | None = None) -> int:
             roots = run_all(settings)
             print(json.dumps(_operation_result(args.command, roots), indent=2))
             return 0
-        stage_commands = {
-            "programmable-objects": "05", "profile": "09", "relationships": "10",
-            "pipelines": "11", "lineage": "12",
-        }
-        if args.command in stage_commands:
+        if stage is not None:
             from .fullrun import run_until
 
-            if args.mode is None:
-                required_modes = {
-                    "programmable-objects": "metadata+logic", "profile": "safe-profile",
-                    "relationships": "safe-profile", "lineage": "metadata+logic", "pipelines": "metadata+logic",
-                }
-                settings = settings.with_mode_override(required_modes[args.command])
-            roots = run_until(settings, stage_commands[args.command])
+            roots = run_until(settings, stage[0])
             print(json.dumps(_operation_result(args.command, roots), indent=2))
             return 0
         raise ConfigurationError(f"Unsupported command: {args.command}")

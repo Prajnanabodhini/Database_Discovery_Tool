@@ -13,10 +13,11 @@ from unittest.mock import MagicMock
 import main as launcher
 from mssql_database_documenter.config import ConfigurationError, Settings
 from mssql_database_documenter.lineage.static_sql import static_definition
-from mssql_database_documenter.web.app import create_app
+from mssql_database_documenter.web.comparison_cache import comparison_footprint
+from web_test_support import active_operator, csrf_headers, csrf_value, make_operator_app, signed_in_client
 
 
-def write_run(output: Path, run_id: str, database: str = "School", mode: str = "metadata") -> Path:
+def write_run(output: Path, run_id: str, database: str = "School", mode: str = "metadata", *, timeline_category: str | None = None, tool_version: str = "0.3.0") -> Path:
     root = output / database / f"run_{run_id}"
     metadata = root / "00_Run_Metadata"
     metadata.mkdir(parents=True)
@@ -30,7 +31,7 @@ def write_run(output: Path, run_id: str, database: str = "School", mode: str = "
         "principal_evidence": {"principal_identity_sha256": digest("synthetic-reader")},
         "coverage_evidence": {"state": "CAPABILITY_OBSERVED", "permissions": {"view_definition": "GRANTED", "database_select": "GRANTED"}, "fingerprint_sha256": digest("synthetic-reader")},
     }
-    summary = {"run_id": run_id, "database": database, "server_alias": "[SANITIZED]", "timestamp_utc": f"2026-01-{int(run_id):02d}T00:00:00Z", "mode": mode, "status": "COMPLETED", "tool_version": "0.3.0", "sql_server_version": "16", "sample_rows": 0, "exact_row_counts": False, "completed_stage_count": 20, "warning_error_count": 0, "source_identity": source_identity}
+    summary = {"run_id": run_id, "database": database, "server_alias": "[SANITIZED]", "timestamp_utc": f"2026-01-{int(run_id):02d}T00:00:00Z", "mode": mode, "status": "COMPLETED", "tool_version": tool_version, "sql_server_version": "16", "sample_rows": 0, "exact_row_counts": False, "completed_stage_count": 20, "warning_error_count": 0, "source_identity": source_identity}
     lifecycle = {
         "schema_version": "run-lifecycle-v1", "run_kind": "full-discovery",
         "intended_operation": "full-discovery", "terminal_state": "COMPLETE",
@@ -47,6 +48,8 @@ def write_run(output: Path, run_id: str, database: str = "School", mode: str = "
         writer = csv.DictWriter(handle, fieldnames=("schema_name", "object_name", "temporal_type_desc", "is_memory_optimized", "inferred_category"))
         writer.writeheader()
         writer.writerow({"schema_name": "dbo", "object_name": "T" + run_id, "temporal_type_desc": "NON_TEMPORAL_TABLE", "is_memory_optimized": "0", "inferred_category": "UNKNOWN"})
+        if timeline_category is not None:
+            writer.writerow({"schema_name": "dbo", "object_name": "Timeline", "temporal_type_desc": "NON_TEMPORAL_TABLE", "is_memory_optimized": "0", "inferred_category": timeline_category})
     report = root / "01_Executive_Summary" / "MSSQL_EXECUTIVE_SUMMARY.md"
     report.parent.mkdir()
     report.write_text("# Full evidence\n\nEvery line remains available.\n", encoding="utf-8")
@@ -85,13 +88,7 @@ def write_run(output: Path, run_id: str, database: str = "School", mode: str = "
 class WebAppTests(unittest.TestCase):
     def make_app(self, base: Path):
         settings = Settings(server="sql01", databases=("School",), output_root=base / "output", git_export_root=base / "git_export", web_auto_open_browser=False)
-        return create_app(settings=settings, testing=True)
-
-    @staticmethod
-    def csrf(client) -> str:
-        client.get("/")
-        with client.session_transaction() as session:
-            return session["csrf_token"]
+        return make_operator_app(settings=settings, testing=True)
 
     def test_main_help_and_default_launcher_wiring(self) -> None:
         completed = subprocess.run([sys.executable, str(Path(launcher.__file__).resolve()), "--help"], capture_output=True, text=True, check=False)
@@ -160,9 +157,9 @@ class WebAppTests(unittest.TestCase):
             app = self.make_app(base)
             self.assertFalse((base / "output").exists())
             self.assertFalse((base / "git_export").exists())
-            response = app.test_client().get("/")
+            response = signed_in_client(app).get("/")
             self.assertEqual(response.status_code, 200)
-            self.assertIn(b"MSSQL Documenter 0.3.3 candidate", response.data)
+            self.assertIn(b"MSSQL Documenter 0.3.4 candidate", response.data)
             for label in (b"Dry Run", b"Test Connection", b"Metadata + Logic", b"Safe Profile", b"Full Read-Only", b"Regenerate Reports", b"Create Git export", b"Job ID", b"Elapsed"):
                 self.assertIn(label, response.data)
             self.assertNotIn(b"Generate Reports", response.data)
@@ -173,21 +170,21 @@ class WebAppTests(unittest.TestCase):
             self.assertNotIn(b"http://", response.data)
             self.assertFalse((base / "output").exists())
         with self.assertRaises(ConfigurationError):
-            create_app(settings=Settings(web_host="0.0.0.0"), testing=True)
+            make_operator_app(settings=Settings(web_host="0.0.0.0"), testing=True)
 
     def test_host_origin_routes_and_secret_sanitization(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             settings = Settings(server="private-sql", databases=("School",), trusted_connection=False, username="reader-user", password="top-secret", output_root=base / "output", git_export_root=base / "git")
-            app = create_app(settings=settings, testing=True)
-            client = app.test_client()
+            app = make_operator_app(settings=settings, testing=True)
+            client = signed_in_client(app)
             dashboard = client.get("/")
             self.assertEqual(dashboard.status_code, 200)
             self.assertNotIn(b"private-sql", dashboard.data)
             self.assertNotIn(b"reader-user", dashboard.data)
             self.assertNotIn(b"top-secret", dashboard.data)
             self.assertEqual(client.get("/", headers={"Host": "attacker.example"}).status_code, 400)
-            token = self.csrf(client)
+            token = csrf_value(client)
             cross_origin = client.post(
                 "/api/jobs/dry-run",
                 json={},
@@ -198,7 +195,7 @@ class WebAppTests(unittest.TestCase):
                 with self.subTest(route=route):
                     self.assertEqual(client.get(route).status_code, 200)
             help_page = client.get("/help")
-            for label in (b"v3.1.3 / package 0.3.3", b"What this project does", b"Why the steps are gradual", b"Output evidence", b"Safety model", b"Troubleshooting", b"Evidence labels"):
+            for label in (b"v3.1.4 / package 0.3.4", b"What this project does", b"Why the steps are gradual", b"Output evidence", b"Safety model", b"Troubleshooting", b"Evidence labels"):
                 self.assertIn(label, help_page.data)
             self.assertIn(b"How can I verify what a mode really did?", help_page.data)
             self.assertIn(b"Metadata modes prohibit table/view data scans", help_page.data)
@@ -212,15 +209,14 @@ class WebAppTests(unittest.TestCase):
             self.assertIn(b'class="sidebar"', comparison_page.data)
             for route in ("/api/shell", "/api/sql", "/api/eval", "/api/python"):
                 with self.subTest(route=route):
-                    self.assertEqual(client.post(route, headers={"X-CSRF-Token": token}).status_code, 404)
+                    self.assertEqual(client.post(route, headers=csrf_headers(client)).status_code, 404)
 
     def test_csrf_action_allowlist_invalid_database_and_dry_run(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             app = self.make_app(Path(directory))
-            client = app.test_client()
+            client = signed_in_client(app)
             self.assertEqual(client.post("/api/jobs/dry-run", json={}).status_code, 403)
-            token = self.csrf(client)
-            headers = {"X-CSRF-Token": token}
+            headers = csrf_headers(client)
             self.assertEqual(client.post("/api/jobs/arbitrary-shell", json={}, headers=headers).status_code, 400)
             self.assertEqual(client.post("/api/jobs/metadata", json={"database": "NotAllowed"}, headers=headers).status_code, 400)
             response = client.post("/api/jobs/dry-run", json={"database": "School"}, headers=headers)
@@ -239,11 +235,12 @@ class WebAppTests(unittest.TestCase):
                 output_root=base / "output", git_export_root=base / "git_export",
                 web_auto_open_browser=False,
             )
-            app = create_app(settings=settings, testing=True)
-            client = app.test_client()
-            headers = {"X-CSRF-Token": self.csrf(client)}
+            app = make_operator_app(settings=settings, testing=True)
+            client = signed_in_client(app)
+            headers = csrf_headers(client)
             cursor = MagicMock()
-            cursor.fetchone.return_value = ("School",)
+            cursor.description = [("database_name",)]
+            cursor.fetchall.return_value = [("School",)]
             connection = MagicMock()
             connection.cursor.return_value = cursor
             connection.rollback.side_effect = RuntimeError(
@@ -280,8 +277,8 @@ class WebAppTests(unittest.TestCase):
                 encoding="utf-8",
             )
             cursor = MagicMock()
-            cursor.description = [("value",)]
-            cursor.fetchall.return_value = [(1,)]
+            cursor.description = [("database_name",)]
+            cursor.fetchall.return_value = [("School",)]
             connection = MagicMock()
             connection.cursor.return_value = cursor
             context = MagicMock()
@@ -297,7 +294,7 @@ class WebAppTests(unittest.TestCase):
             base = Path(directory)
             run = write_run(base / "output", "1")
             app = self.make_app(base)
-            client = app.test_client()
+            client = signed_in_client(app)
             self.assertEqual(client.get("/browser?root=output").status_code, 200)
             browser_page = client.get("/browser?root=output&path=School/run_1")
             self.assertIn(b"Database", browser_page.data)
@@ -322,15 +319,30 @@ class WebAppTests(unittest.TestCase):
             self.assertIn(b"Errors", detail.data)
             self.assertIn(b"Warnings", detail.data)
 
+    def test_historical_run_keeps_its_original_tool_version(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            run = write_run(base / "output", "1", tool_version="0.3.3")
+            before = {path: path.read_bytes() for path in run.rglob("*") if path.is_file()}
+            client = signed_in_client(self.make_app(base))
+            listing = client.get("/api/runs")
+            self.assertEqual(listing.status_code, 200)
+            record = listing.get_json()["runs"][0]
+            self.assertEqual(record["tool_version"], "0.3.3")
+            detail = client.get("/run", query_string={"ref": record["ref"]})
+            self.assertEqual(detail.status_code, 200)
+            self.assertIn(b"<dt>Tool</dt><dd>0.3.3</dd>", detail.data)
+            self.assertIn(b"MSSQL Documenter 0.3.4 candidate", detail.data)
+            self.assertEqual({path: path.read_bytes() for path in run.rglob("*") if path.is_file()}, before)
+
     def test_two_run_compare_and_explicit_git_export_endpoints(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             write_run(base / "output", "1")
             write_run(base / "output", "2")
             app = self.make_app(base)
-            client = app.test_client()
-            token = self.csrf(client)
-            headers = {"X-CSRF-Token": token}
+            client = signed_in_client(app)
+            headers = csrf_headers(client)
             refs = [item["ref"] for item in client.get("/api/runs").get_json()["runs"]]
             compared = client.post("/api/compare", json={"runs": refs, "export": False}, headers=headers)
             self.assertEqual(compared.status_code, 200)
@@ -357,13 +369,12 @@ class WebAppTests(unittest.TestCase):
             write_run(base / "output", "2")
             app = self.make_app(base)
             app.testing = False
-            client = app.test_client()
-            token = self.csrf(client)
+            client = signed_in_client(app)
             refs = [item["ref"] for item in client.get("/api/runs").get_json()["runs"]]
             response = client.post(
                 "/api/compare",
                 json={"runs": refs, "export": False},
-                headers={"X-CSRF-Token": token, "Origin": "http://localhost"},
+                headers=csrf_headers(client),
             )
             self.assertEqual(response.status_code, 200)
             payload = response.get_json()
@@ -380,9 +391,8 @@ class WebAppTests(unittest.TestCase):
             source = write_run(base / "output", "1")
             before = {path.relative_to(source).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in source.rglob("*") if path.is_file()}
             app = self.make_app(base)
-            client = app.test_client()
-            token = self.csrf(client)
-            headers = {"X-CSRF-Token": token}
+            client = signed_in_client(app)
+            headers = csrf_headers(client)
             reference = client.get("/api/runs").get_json()["runs"][0]["ref"]
             self.assertEqual(client.post("/api/jobs/reports", json={}, headers=headers).status_code, 400)
             with patch("mssql_database_documenter.web.api.connect", side_effect=AssertionError("database connection attempted")) as connect:
@@ -402,17 +412,14 @@ class WebAppTests(unittest.TestCase):
     def test_three_run_comparison_filters_raw_metadata_and_explicit_exports(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            created = {}
-            for run_id in ("1", "2", "3"):
-                created[run_id] = write_run(base / "output", run_id)
-            for run_id, category in (("2", "CORE"), ("3", "LOOKUP")):
-                with (created[run_id] / "04_Tables" / "TABLE_CATALOGUE.csv").open("a", encoding="utf-8-sig", newline="") as handle:
-                    writer = csv.DictWriter(handle, fieldnames=("schema_name", "object_name", "temporal_type_desc", "is_memory_optimized", "inferred_category"))
-                    writer.writerow({"schema_name": "dbo", "object_name": "Timeline", "temporal_type_desc": "NON_TEMPORAL_TABLE", "is_memory_optimized": "0", "inferred_category": category})
+            categories = {"2": "CORE", "3": "LOOKUP"}
+            created = {
+                run_id: write_run(base / "output", run_id, timeline_category=categories.get(run_id))
+                for run_id in ("1", "2", "3")
+            }
             app = self.make_app(base)
-            client = app.test_client()
-            token = self.csrf(client)
-            headers = {"X-CSRF-Token": token}
+            client = signed_in_client(app)
+            headers = csrf_headers(client)
             registered = client.get("/api/runs").get_json()["runs"]
             refs = [item["ref"] for item in sorted(registered, key=lambda item: item["run_id"])]
             response = client.post("/api/compare", json={"runs": refs, "export": False}, headers=headers)
@@ -444,7 +451,7 @@ class WebAppTests(unittest.TestCase):
                 self.assertEqual(filtered["total"], sum(filtered["summary"]["primary_status_counts"].values()))
             definition_changed = client.get(f"/api/compare/{comparison_id}?category=procedures&status=CHANGED_ONLY").get_json()
             self.assertEqual(definition_changed["total"], 1)
-            self.assertEqual(definition_changed["rows"][0]["status"], "CHANGED_BOTH")
+            self.assertEqual(definition_changed["rows"][0]["status"], "PAIR_SPECIFIC")
             self.assertEqual(
                 definition_changed["rows"][0]["definition_evidence"]["A"]["scheme"],
                 "sql-definition-exact-v1",
@@ -473,11 +480,13 @@ class WebAppTests(unittest.TestCase):
                 "diagnostics": {"A": {"profile_status": "PROFILED"}, "B": {"profile_status": "ERROR_RECORDED"}},
                 "diagnostic_changes": {"A_TO_B": {"profile_status": {"left": "PROFILED", "right": "ERROR_RECORDED"}}},
             }
-            app.extensions["documenter_comparisons"]["partial"] = {
+            client = signed_in_client(app)
+            cache = active_operator(client).comparisons
+            result = {
                 "categories": {"column_profiles": {"rows": [row], "summary": {}}},
                 "summary": {},
             }
-            client = app.test_client()
+            cache.put("partial", result, comparison_footprint(result, cache.limits.cache_bytes))
             for query in ("status=CHANGED_ONLY", "issues=true"):
                 payload = client.get(f"/api/compare/partial?category=column_profiles&{query}&page=1&per_page=1").get_json()
                 self.assertEqual(payload["total"], 1)
@@ -505,10 +514,10 @@ class WebAppTests(unittest.TestCase):
                     "pair_availability": {"A_TO_B": {"status": "PRESENT_ONLY_ON_B_OBSERVED", "absence_status": "UNKNOWN"}},
                 },
             ]
-            app.extensions["documenter_comparisons"]["cross"] = {
-                "categories": {"tables": {"rows": rows, "summary": {}}}, "summary": {},
-            }
-            client = app.test_client()
+            client = signed_in_client(app)
+            cache = active_operator(client).comparisons
+            result = {"categories": {"tables": {"rows": rows, "summary": {}}}, "summary": {}}
+            cache.put("cross", result, comparison_footprint(result, cache.limits.cache_bytes))
             for requested, expected in (("ONLY_IN_A", "OnlyA"), ("PRESENT_ONLY_ON_B_OBSERVED", "ObservedB")):
                 payload = client.get(f"/api/compare/cross?category=tables&status={requested}&page=1&per_page=1").get_json()
                 self.assertEqual(payload["total"], 1)

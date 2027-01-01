@@ -76,7 +76,7 @@ class ReportRegenerationTests(unittest.TestCase):
             self.assertEqual(manifest["source_file_count"], len(before))
             combined = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in first["destination"].rglob("*") if path.is_file())
             self.assertNotIn(secret, combined)
-            self.assertIn("[REDACTED]", combined)
+            self.assertIn("Historical free-form warnings are private", combined)
 
     def test_regenerated_html_is_useful_in_safe_browser_renderer(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

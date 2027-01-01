@@ -11,7 +11,7 @@ from mssql_database_documenter.config import ConfigurationError, Settings
 from mssql_database_documenter.connection import build_connection_string, connect
 from mssql_database_documenter.fullrun import SequentialRun, run_all, run_until
 from mssql_database_documenter.inventory import run_inventory
-from mssql_database_documenter.web.app import create_app
+from web_test_support import csrf_headers, make_operator_app, signed_in_client
 
 
 class DatabaseAllowlistTests(unittest.TestCase):
@@ -126,12 +126,9 @@ class DatabaseAllowlistTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "output"
             settings = Settings(server="sql01", databases=("School",), output_root=output, web_auto_open_browser=False)
-            app = create_app(settings=settings, testing=True)
-            client = app.test_client()
-            client.get("/")
-            with client.session_transaction() as session:
-                token = session["csrf_token"]
-            headers = {"X-CSRF-Token": token}
+            app = make_operator_app(settings=settings, testing=True)
+            client = signed_in_client(app)
+            headers = csrf_headers(client)
             with patch("mssql_database_documenter.connection.connect") as connection:
                 for action in ("test-connection", "dry-run"):
                     for payload in ({"database": "Unknown"}, {"database": ""}, {"database": "school"}, {"database": 123}):

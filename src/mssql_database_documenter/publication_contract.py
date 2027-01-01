@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
-import csv
 from pathlib import Path
-import re
 from typing import Iterable, Mapping
 
+from .csv_contract import CSV_REPRESENTATION, encode_cell as safe_csv_cell, read_table, write_table
+from .profiling.extrema import TEXT_TYPES
+from .publication_review import REVIEW_VERSION
 
-PUBLICATION_CONTRACT_VERSION = "3"
-TYPED_PROFILE_VALUE_CONTRACT_VERSION = "typed-profile-v1"
+
+PUBLICATION_CONTRACT_VERSION = "5"
+TYPED_PROFILE_VALUE_CONTRACT_VERSION = "typed-profile-v2"
 TYPED_PROFILE_PROVENANCE_VERSION = "native-sql-v1"
-_FORMULA_PREFIX = re.compile(r"^[\s\x00-\x1f]*")
+
+def is_publication_derivative(manifest: Mapping[str, object]) -> bool:
+    """Recognize both current and historical handoffs as derivatives."""
+    return (
+        any(field in manifest for field in ("publication_status", "publication_contract_version", "csv_representation"))
+        or manifest.get("git_export", []) != []
+    )
+
 
 # Declarative representation specification shared by the producer and the
 # independent staged verifier.  Each boundary implements its own validation
@@ -37,6 +46,13 @@ TYPED_PROFILE_VALUE_SPECS: dict[str, dict[str, object]] = {
     "smalldatetime": {"family": "smalldatetime", "serialization": "ISO_8601"},
     "datetimeoffset": {"family": "datetimeoffset", "serialization": "ISO_8601"},
     "time": {"family": "time", "serialization": "ISO_8601"},
+    **{
+        name: {
+            "family": "text", "serialization": "BOUNDED_NVARCHAR_4000",
+            "semantics": "SQL_COLLATION_NATIVE_ORDER",
+        }
+        for name in TEXT_TYPES
+    },
 }
 
 # Only these source representations may cross the publication boundary.  Each
@@ -140,41 +156,23 @@ def is_sample_payload(path: Path) -> bool:
     )
 
 
-def safe_csv_cell(value: object) -> str:
-    text = "" if value is None else str(value)
-    candidate = _FORMULA_PREFIX.sub("", text, count=1)
-    if text.startswith("'"):
-        decoded = text[1:]
-        decoded_candidate = _FORMULA_PREFIX.sub("", decoded, count=1)
-        if decoded_candidate.startswith(("=", "+", "-", "@")):
-            return text
-    return "'" + text if candidate.startswith(("=", "+", "-", "@")) else text
-
-
-def project_csv(source: Path, destination: Path, columns: tuple[str, ...]) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
-    """Project one known CSV to approved columns and neutralize spreadsheet formulae."""
-    with source.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle, strict=True)
-        source_fields = tuple(reader.fieldnames or ())
-        if (
-            not source_fields or any(not field for field in source_fields)
-            or len({field.casefold() for field in source_fields}) != len(source_fields)
-        ):
-            raise ValueError(f"Publication CSV has invalid or duplicate headers: {source.name}")
-        rows = list(reader)
-    if any(None in row or any(row.get(field) is None for field in source_fields) for row in rows):
-        raise ValueError(f"Publication CSV has a row-width mismatch: {source.name}")
+def project_csv(
+    source: Path, destination: Path, columns: tuple[str, ...], *, spreadsheet: bool = True,
+) -> tuple[int, tuple[str, ...], tuple[str, ...]]:
+    """Project approved fields after validating the complete logical source."""
+    source_fields, rows = read_table(source)
     selected = tuple(column for column in columns if column in source_fields)
     if not selected:
         raise ValueError(f"Publication CSV has no recognized columns: {source.name}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with destination.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=selected)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({column: safe_csv_cell(row.get(column, "")) for column in selected})
+    write_table(destination, selected, rows, spreadsheet=spreadsheet)
     dropped = tuple(field for field in source_fields if field not in selected)
     return len(rows), selected, dropped
+
+
+def publication_classification_marker(evidence: str) -> str:
+    if evidence.upper().startswith("OVERRIDE:"):
+        return "OVERRIDE:REVIEWED_NON_SENSITIVE"
+    return "CLASSIFICATION_SIGNAL_PRESENT" if evidence else ""
 
 
 def markdown_escape(value: object) -> str:
@@ -185,10 +183,15 @@ def render_publication_readme(policy: Mapping[str, object]) -> str:
     return (
         "# Privacy-controlled Git handoff\n\n"
         "This directory is a publication-specific derivative, not the canonical local run.\n\n"
+        f"- CSV representation: {CSV_REPRESENTATION}\n"
         f"- Publication contract: `{PUBLICATION_CONTRACT_VERSION}`\n"
         f"- Typed profile-value contract: `{TYPED_PROFILE_VALUE_CONTRACT_VERSION}`\n"
         f"- Sample policy: `{markdown_escape(policy.get('sample_policy', ''))}`\n"
         f"- Profile-value policy: `{markdown_escape(policy.get('profile_value_policy', ''))}`\n"
+        f"- Exact-value authorization: `{REVIEW_VERSION}`\n"
+        f"- Exact profile values retained after review: {int(policy.get('profile_values_retained', 0))}\n"
+        f"- Profile values masked: {int(policy.get('profile_values_masked', 0))}\n"
+        f"- Profile values withheld: {int(policy.get('profile_values_omitted', 0))}\n"
         f"- Source artifacts copied or transformed: {int(policy.get('source_artifacts_published', 0))}\n"
         f"- Source artifacts omitted: {int(policy.get('source_artifacts_omitted', 0))}\n\n"
         "Publication flow: admit the contained completed source by manifest and checksums; "
@@ -196,7 +199,9 @@ def render_publication_readme(policy: Mapping[str, object]) -> str:
         "values under the selected policies; independently verify the actual staged bytes, inventory, "
         "checksums and deterministic derivatives; then atomically publish the verified stage.\n\n"
         "The canonical source manifest, actual inventory, and SHA-256 records were verified before staging. "
-        "Malformed or unproved typed extrema and distribution labels are masked or withheld.\n\n"
+        "Exact extrema and distribution labels require source-bound, field-specific reviewed "
+        "authorization, non-sensitive classification and native type evidence. Other values are "
+        "masked or withheld. The private authorization record is excluded.\n\n"
         "When `masked_only` is selected, every nonempty sample cell is redacted or receives "
         "an ephemeral export-scoped `PUBMASK` pseudonym regardless of local classification. "
         "The key is not persisted, and tokens do not promise anonymity or cross-export linkage.\n\n"
@@ -212,17 +217,19 @@ def render_publication_readme(policy: Mapping[str, object]) -> str:
 def _read_rows(path: Path) -> list[dict[str, str]]:
     if not path.is_file():
         return []
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle))
+    return read_table(path, spreadsheet=True)[1]
 
 
-def render_structure_summary(staged_root: Path) -> str:
+def render_structure_summary(staged_root: Path, policy: Mapping[str, object]) -> str:
     tables = _read_rows(staged_root / "04_Tables" / "TABLE_CATALOGUE.csv")
     columns = _read_rows(staged_root / "05_Columns" / "COLUMN_CATALOGUE.csv")
     relationships = _read_rows(staged_root / "06_Keys_Relationships" / "FOREIGN_KEYS.csv")
     lines = [
         "# Published structural summary", "",
-        "Generated only from privacy-contracted structural CSV fields.", "",
+        "Generated from contracted structural CSV fields and publication policy totals.", "",
+        f"- Profile-value policy: {markdown_escape(policy.get('profile_value_policy', ''))}",
+        f"- Exact-value contract: {TYPED_PROFILE_VALUE_CONTRACT_VERSION}",
+        f"- Source artifacts omitted: {int(policy.get('source_artifacts_omitted', 0))}",
         f"- Tables: {len(tables)}", f"- Columns: {len(columns)}",
         f"- Declared foreign-key columns: {len(relationships)}", "",
         "## Tables", "", "| Schema | Object |", "|---|---|",

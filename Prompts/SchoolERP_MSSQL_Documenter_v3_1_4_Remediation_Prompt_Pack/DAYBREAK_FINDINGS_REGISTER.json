@@ -1,0 +1,409 @@
+{
+  "repository": "Prajnanabodhini/Database_Discovery_Tool",
+  "audited_revision": "3e01bb90cd7194af8dc9d92f44371aa60ef86393",
+  "tree": "3db066558d7acb106dd95b1a00b1c56ecf4eac98",
+  "scan": {
+    "run_id": "wfr_10fea0cbd46280ff3cfff1fdec5b0534e5b33cf214d96f21c7a08a52ad027b97",
+    "output_id": "wfo_c9dfe244ea70353cbd93c6ea0860a3ae329111fd0e58b159431c36b46f5cdd7f",
+    "status": "completed",
+    "completed_at": "2026-12-29T23:44:33.195122Z",
+    "output_validation_warning": null,
+    "paginated_total": 9,
+    "historical_counts": {
+      "high": 5,
+      "medium": 4,
+      "new": 9
+    }
+  },
+  "notes": "Static accepted source review; not runtime exploitation. Independent priority proposals are not status mutations.",
+  "findings": [
+    {
+      "id": "DB-01",
+      "canonical": "acf_95f2bbae1aca8870e8b51ed71a5f292f",
+      "raw_id": "rf_wfr_10fea0cbd46280ff3cfff1fdec5b0534e5b33cf214d96f21c7a08a52ad027b97:wfo_c9dfe244ea70353cbd93c6ea0860a3ae329111fd0e58b159431c36b46f5cdd7f:occ_15b6381695f774332ea7fddd",
+      "scanner_title": "Symlink-swap races can make file routes disclose arbitrary app-readable files",
+      "short_title": "Guard file access across validation/use",
+      "severity": "high",
+      "priority": "P1",
+      "status": "new",
+      "confidence": "medium",
+      "validation": "accepted",
+      "method": "Static source review",
+      "source_locations": [
+        {
+          "path": "src/mssql_database_documenter/web/file_browser.py",
+          "start_line": 38,
+          "end_line": 56
+        },
+        {
+          "path": "src/mssql_database_documenter/web/routes.py",
+          "start_line": 37,
+          "end_line": 55
+        },
+        {
+          "path": "src/mssql_database_documenter/web/renderers.py",
+          "start_line": 98,
+          "end_line": 129
+        }
+      ],
+      "remediation": "Resolve and read an immutable, verified handle; reject link/reparse and nonregular targets at every boundary, enforce root ownership and secure Windows semantics, fail closed when verification unsupported. Test with temporary harmless files and deterministic mocked boundary changes.",
+      "qualification": "Conditional on lower-trust root write access or supported link mechanisms; no timing-dependent race reproduced in this audit.",
+      "owner_prompts": [
+        "04"
+      ],
+      "closure_gate": "16, 17, 18 (Daybreak only), 23; affected private gates 19–22",
+      "initial_pack_status": "NOT_RUN"
+    },
+    {
+      "id": "DB-02",
+      "canonical": "acf_182d2a9a24d71daf8feb0f5782470e19",
+      "raw_id": "rf_wfr_10fea0cbd46280ff3cfff1fdec5b0534e5b33cf214d96f21c7a08a52ad027b97:wfo_c9dfe244ea70353cbd93c6ea0860a3ae329111fd0e58b159431c36b46f5cdd7f:occ_387caa542e9867e84b0d4927",
+      "scanner_title": "Any local process can reuse the dashboard’s database and evidence authority",
+      "short_title": "Authenticate and authorize the local operator",
+      "severity": "high",
+      "priority": "P1",
+      "status": "new",
+      "confidence": "high",
+      "validation": "accepted",
+      "method": "Static source review with two independent reviewers",
+      "source_locations": [
+        {
+          "path": "src/mssql_database_documenter/web/security.py",
+          "start_line": 34,
+          "end_line": 46
+        },
+        {
+          "path": "src/mssql_database_documenter/web/templates/base.html",
+          "start_line": 6,
+          "end_line": 6
+        },
+        {
+          "path": "src/mssql_database_documenter/web/api.py",
+          "start_line": 97,
+          "end_line": 142
+        },
+        {
+          "path": "src/mssql_database_documenter/web/routes.py",
+          "start_line": 46,
+          "end_line": 55
+        }
+      ],
+      "remediation": "Keep loopback, origin, CSRF and action allowlist; require independent operator authentication before private reads or jobs, use short-lived scoped sessions and enforce authorization uniformly in production routes and worker admission. Verify unauthenticated requests are denied.",
+      "qualification": "Loopback is not identity authentication. Risk depends on local trust boundary and filesystem/OS isolation; do not assume shared workstation safe.",
+      "owner_prompts": [
+        "03"
+      ],
+      "closure_gate": "16, 17, 18 (Daybreak only), 23; affected private gates 19–22",
+      "initial_pack_status": "NOT_RUN"
+    },
+    {
+      "id": "DB-03",
+      "canonical": "acf_982799ee09e6ae5bfecc1293e83e0886",
+      "raw_id": "rf_wfr_10fea0cbd46280ff3cfff1fdec5b0534e5b33cf214d96f21c7a08a52ad027b97:wfo_c9dfe244ea70353cbd93c6ea0860a3ae329111fd0e58b159431c36b46f5cdd7f:occ_58933d7c51321644ac35319a",
+      "scanner_title": "Comparison follows run-internal symlinks and returns arbitrary app-readable files",
+      "short_title": "Contain all run descendant reads",
+      "severity": "high",
+      "priority": "P1",
+      "status": "new",
+      "confidence": "high",
+      "validation": "accepted",
+      "method": "Static source review",
+      "source_locations": [
+        {
+          "path": "src/mssql_database_documenter/web/file_browser.py",
+          "start_line": 102,
+          "end_line": 105
+        },
+        {
+          "path": "src/mssql_database_documenter/comparison/loaders.py",
+          "start_line": 38,
+          "end_line": 62
+        },
+        {
+          "path": "src/mssql_database_documenter/comparison/engine.py",
+          "start_line": 112,
+          "end_line": 115
+        },
+        {
+          "path": "src/mssql_database_documenter/comparison/diff.py",
+          "start_line": 437,
+          "end_line": 440
+        },
+        {
+          "path": "src/mssql_database_documenter/web/compare_api.py",
+          "start_line": 51,
+          "end_line": 70
+        }
+      ],
+      "remediation": "Apply shared guarded artifact admission to loader, comparison, report regeneration and browser; verify manifest, checksums, regular files and containment before worker and at actual read. Recheck source identity at completion and prevent outside-file content in results.",
+      "qualification": "Source-backed descendant read issue; platform-specific link/reparse functionality and lower-trust write access matter.",
+      "owner_prompts": [
+        "04"
+      ],
+      "closure_gate": "16, 17, 18 (Daybreak only), 23; affected private gates 19–22",
+      "initial_pack_status": "NOT_RUN"
+    },
+    {
+      "id": "DB-04",
+      "canonical": "acf_30e2e0e63d5421b1e3d509761803e35a",
+      "raw_id": "rf_wfr_10fea0cbd46280ff3cfff1fdec5b0534e5b33cf214d96f21c7a08a52ad027b97:wfo_c9dfe244ea70353cbd93c6ea0860a3ae329111fd0e58b159431c36b46f5cdd7f:occ_946adbede1d716af2042ce84",
+      "scanner_title": "Unrecognized SQL Agent credentials can be persisted and exposed through the local UI",
+      "short_title": "Minimize SQL Agent metadata persistence",
+      "severity": "high",
+      "priority": "P1",
+      "status": "new",
+      "confidence": "high",
+      "validation": "accepted",
+      "method": "Static source review",
+      "source_locations": [
+        {
+          "path": "src/mssql_database_documenter/programmable_queries.py",
+          "start_line": 131,
+          "end_line": 143
+        },
+        {
+          "path": "src/mssql_database_documenter/lineage/agent.py",
+          "start_line": 34,
+          "end_line": 43
+        },
+        {
+          "path": "src/mssql_database_documenter/lineage/agent.py",
+          "start_line": 118,
+          "end_line": 127
+        },
+        {
+          "path": "src/mssql_database_documenter/lineage/agent.py",
+          "start_line": 320,
+          "end_line": 360
+        },
+        {
+          "path": "src/mssql_database_documenter/lineage/stages.py",
+          "start_line": 251,
+          "end_line": 264
+        }
+      ],
+      "remediation": "Persist only approved metadata, safe structural references and command hashes, not raw command text or arguments; treat unknown command forms conservatively, redact metadata and error/log paths, verify no canary leaks.",
+      "qualification": "No real job commands or credentials inspected. Potential impact depends on job visibility and content.",
+      "owner_prompts": [
+        "05"
+      ],
+      "closure_gate": "16, 17, 18 (Daybreak only), 23; affected private gates 19–22",
+      "initial_pack_status": "NOT_RUN"
+    },
+    {
+      "id": "DB-05",
+      "canonical": "acf_9aa1a3a1ee145556e308a4853ea16269",
+      "raw_id": "rf_wfr_10fea0cbd46280ff3cfff1fdec5b0534e5b33cf214d96f21c7a08a52ad027b97:wfo_c9dfe244ea70353cbd93c6ea0860a3ae329111fd0e58b159431c36b46f5cdd7f:occ_a5d5b74dfd4f22007831a20d",
+      "scanner_title": "Default MSSQL settings expose credentials and raw discovery data to network interception",
+      "short_title": "Secure authenticated SQL transport",
+      "severity": "high",
+      "priority": "P1",
+      "status": "new",
+      "confidence": "high",
+      "validation": "accepted",
+      "method": "Static source review",
+      "source_locations": [
+        {
+          "path": ".env.example",
+          "start_line": 12,
+          "end_line": 13
+        },
+        {
+          "path": "src/mssql_database_documenter/config.py",
+          "start_line": 173,
+          "end_line": 183
+        },
+        {
+          "path": "src/mssql_database_documenter/connection.py",
+          "start_line": 25,
+          "end_line": 40
+        },
+        {
+          "path": "src/mssql_database_documenter/profiling/stages.py",
+          "start_line": 213,
+          "end_line": 238
+        }
+      ],
+      "remediation": "Secure defaults: encrypted connection with verified server certificate; reject insecure remote configurations automatically, preserve explicit documented local policy only after owner approval; validate configuration before connection.",
+      "qualification": "Actual SQL Server configuration and network unverified. Do not alter credentials, server certificates or server settings without authorization.",
+      "owner_prompts": [
+        "06"
+      ],
+      "closure_gate": "16, 17, 18 (Daybreak only), 23; affected private gates 19–22",
+      "initial_pack_status": "NOT_RUN"
+    },
+    {
+      "id": "DB-06",
+      "canonical": "acf_e5de699824b81f41c0a26b24d59ee57e",
+      "raw_id": "rf_wfr_10fea0cbd46280ff3cfff1fdec5b0534e5b33cf214d96f21c7a08a52ad027b97:wfo_c9dfe244ea70353cbd93c6ea0860a3ae329111fd0e58b159431c36b46f5cdd7f:occ_2e50e5b6db84e012c16c0d31",
+      "scanner_title": "Database-controlled CSV values and headers can execute formulas in downstream spreadsheets",
+      "short_title": "Spreadsheet-safe serialization contract",
+      "severity": "medium",
+      "priority": "P2",
+      "status": "new",
+      "confidence": "high",
+      "validation": "accepted",
+      "method": "Static source review",
+      "source_locations": [
+        {
+          "path": "src/mssql_database_documenter/profiling/sensitivity.py",
+          "start_line": 126,
+          "end_line": 146
+        },
+        {
+          "path": "src/mssql_database_documenter/runtime.py",
+          "start_line": 30,
+          "end_line": 36
+        },
+        {
+          "path": "src/mssql_database_documenter/profiling/stages.py",
+          "start_line": 182,
+          "end_line": 248
+        },
+        {
+          "path": "src/mssql_database_documenter/git_export.py",
+          "start_line": 438,
+          "end_line": 467
+        },
+        {
+          "path": "src/mssql_database_documenter/evidence_safety.py",
+          "start_line": 244,
+          "end_line": 258
+        }
+      ],
+      "remediation": "Neutralize or reject formula-like headers and cells at spreadsheet-facing output boundaries, including dynamically generated sample headers; independent validator checks both. Preserve canonical logical identities and exact comparison semantics with versioned encoding.",
+      "qualification": "Depends on opening output in a formula-capable downstream client. Do not execute formulas; use harmless synthetic strings.",
+      "owner_prompts": [
+        "08"
+      ],
+      "closure_gate": "16, 17, 18 (Daybreak only), 23; affected private gates 19–22",
+      "initial_pack_status": "NOT_RUN"
+    },
+    {
+      "id": "DB-07",
+      "canonical": "acf_a64903b06aa2671a718322306c62cbe6",
+      "raw_id": "rf_wfr_10fea0cbd46280ff3cfff1fdec5b0534e5b33cf214d96f21c7a08a52ad027b97:wfo_c9dfe244ea70353cbd93c6ea0860a3ae329111fd0e58b159431c36b46f5cdd7f:occ_9e1d4cf324f258f8d3dbbd5d",
+      "scanner_title": "Default SQL Agent discovery reads outside the configured database allowlist",
+      "short_title": "Make SQL Agent scope separate and explicit",
+      "severity": "medium",
+      "priority": "P2",
+      "status": "new",
+      "confidence": "high",
+      "validation": "accepted",
+      "method": "Static source review",
+      "source_locations": [
+        {
+          "path": "src/mssql_database_documenter/config.py",
+          "start_line": 116,
+          "end_line": 116
+        },
+        {
+          "path": "src/mssql_database_documenter/programmable_queries.py",
+          "start_line": 131,
+          "end_line": 143
+        },
+        {
+          "path": "src/mssql_database_documenter/safety.py",
+          "start_line": 112,
+          "end_line": 149
+        },
+        {
+          "path": "src/mssql_database_documenter/lineage/stages.py",
+          "start_line": 251,
+          "end_line": 264
+        }
+      ],
+      "remediation": "Default SQL Agent discovery off; require explicit, bounded, separately authorized system-catalog scope; final SQL policy enforces current database or exact approved registered metadata capability. Record disabled/denied/unsupported states distinctly.",
+      "qualification": "Read-only query is project-owned, but system database metadata is outside ordinary configured application DB scope.",
+      "owner_prompts": [
+        "05"
+      ],
+      "closure_gate": "16, 17, 18 (Daybreak only), 23; affected private gates 19–22",
+      "initial_pack_status": "NOT_RUN"
+    },
+    {
+      "id": "DB-08",
+      "canonical": "acf_3f6f422acfb688ea1466acd6ecb2fadd",
+      "raw_id": "rf_wfr_10fea0cbd46280ff3cfff1fdec5b0534e5b33cf214d96f21c7a08a52ad027b97:wfo_c9dfe244ea70353cbd93c6ea0860a3ae329111fd0e58b159431c36b46f5cdd7f:occ_b8406d5b4838aa534674e65e",
+      "scanner_title": "Unbounded comparison work lets a local client exhaust workstation resources",
+      "short_title": "Bound comparison resources and cached results",
+      "severity": "medium",
+      "priority": "P2",
+      "status": "new",
+      "confidence": "high",
+      "validation": "accepted",
+      "method": "Static source review",
+      "source_locations": [
+        {
+          "path": "src/mssql_database_documenter/comparison/normalizers.py",
+          "start_line": 12,
+          "end_line": 27
+        },
+        {
+          "path": "src/mssql_database_documenter/comparison/isolated.py",
+          "start_line": 55,
+          "end_line": 81
+        },
+        {
+          "path": "src/mssql_database_documenter/web/compare_api.py",
+          "start_line": 23,
+          "end_line": 42
+        },
+        {
+          "path": "src/mssql_database_documenter/web/compare_api.py",
+          "start_line": 51,
+          "end_line": 70
+        }
+      ],
+      "remediation": "Enforce file/field/row/result budgets, bounded worker admission/concurrency, cancellation and deadline, memory/resource limits and serialized-byte/TTL cache; no silent truncation; preserve truthful unavailable states.",
+      "qualification": "No load test against production; limits should be calibrated with synthetic benchmarks and authorized private smoke.",
+      "owner_prompts": [
+        "12"
+      ],
+      "closure_gate": "16, 17, 18 (Daybreak only), 23; affected private gates 19–22",
+      "initial_pack_status": "NOT_RUN"
+    },
+    {
+      "id": "DB-09",
+      "canonical": "acf_0d77c62a6426494208a0ea2311e1d580",
+      "raw_id": "rf_wfr_10fea0cbd46280ff3cfff1fdec5b0534e5b33cf214d96f21c7a08a52ad027b97:wfo_c9dfe244ea70353cbd93c6ea0860a3ae329111fd0e58b159431c36b46f5cdd7f:occ_ea344ab80e5e0c4e4681df3a",
+      "scanner_title": "The default Git export can publish exact sensitive numeric and temporal profile values",
+      "short_title": "Default deny exact values without reviewed publication authorization",
+      "severity": "medium",
+      "priority": "P2",
+      "status": "new",
+      "confidence": "high",
+      "validation": "accepted",
+      "method": "Static source review",
+      "source_locations": [
+        {
+          "path": "src/mssql_database_documenter/config.py",
+          "start_line": 126,
+          "end_line": 128
+        },
+        {
+          "path": "src/mssql_database_documenter/profiling/sensitivity.py",
+          "start_line": 126,
+          "end_line": 146
+        },
+        {
+          "path": "src/mssql_database_documenter/publication_contract.py",
+          "start_line": 87,
+          "end_line": 107
+        },
+        {
+          "path": "src/mssql_database_documenter/git_export.py",
+          "start_line": 375,
+          "end_line": 425
+        }
+      ],
+      "remediation": "Require explicit reviewed non-sensitive publication permission and typed provenance; mask/omit all Unknown native values and labels; keep aggregate-only default or equally conservative policy and independent staged verification.",
+      "qualification": "Current typed preservation is intentional under existing policy and has human-review caveats, but does not establish non-sensitivity. No actual sensitive value exposure asserted.",
+      "owner_prompts": [
+        "09"
+      ],
+      "closure_gate": "16, 17, 18 (Daybreak only), 23; affected private gates 19–22",
+      "initial_pack_status": "NOT_RUN"
+    }
+  ]
+}

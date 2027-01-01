@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
-import csv
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 import html
 import json
+import logging
+import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
 
-from ..path_safety import ensure_contained_directory
+from ..agent_evidence import AGENT_EVIDENCE_SCHEMA, AGENT_OBJECT_DOC_MARKER
+from ..artifact_access import ArtifactTree
+from ..csv_contract import CSV_REPRESENTATION, CSV_REPRESENTATION_FIELD, write_records
+from ..path_safety import ensure_contained_directory, new_contained_path
+from ..run_admission import PrivateWorkspaceCleanupError, copy_verified, private_workspace, publish_directory
+from .budgets import (
+    DEFAULT_LIMITS, ComparisonBudget, ComparisonLimits, ComparisonProcessError, LimitedWriter, require_size, wire_size,
+)
+from .process_limits import comparison_slot
+
+
+_LOG = logging.getLogger(__name__)
 
 
 def _escaped(value: object) -> str:
@@ -27,11 +40,12 @@ def _compact_category_availability(value: dict[str, Any]) -> dict[str, Any]:
     for label, raw in value.items():
         item = dict(raw) if isinstance(raw, dict) else {}
         row_evidence = item.pop("row_evidence", [])
-        encoded = json.dumps(
-            row_evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str,
-        ).encode("utf-8")
+        encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+        checksum = hashlib.sha256()
+        for chunk in encoder.iterencode(row_evidence):
+            checksum.update(chunk.encode("utf-8"))
         item["row_evidence_count"] = len(row_evidence) if isinstance(row_evidence, (list, tuple)) else 0
-        item["row_evidence_sha256"] = hashlib.sha256(encoded).hexdigest()
+        item["row_evidence_sha256"] = checksum.hexdigest()
         item["row_evidence_location"] = "comparison.json category availability_evidence"
         compact[str(label)] = item
     return compact
@@ -96,7 +110,7 @@ def _definition_html(row: dict[str, Any], labels: list[str]) -> str:
     return "".join(parts)
 
 
-def _static_html(result: dict[str, Any]) -> str:
+def _static_html(result: dict[str, Any]) -> Iterator[str]:
     labels = list(result.get("runs", {}))
     run_rows = []
     for label, metadata in result.get("runs", {}).items():
@@ -112,7 +126,20 @@ def _static_html(result: dict[str, Any]) -> str:
             "</tr>"
         )
     warnings = "".join(f"<li>{_escaped(item)}</li>" for item in result.get("warnings", [])) or "<li>No comparison warnings.</li>"
-    sections = []
+    yield (
+        "<!doctype html>"
+        + (AGENT_OBJECT_DOC_MARKER if result.get("sql_agent_evidence_schema") == AGENT_EVIDENCE_SCHEMA else "")
+        + "<html lang='en'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>Run comparison export</title>"
+        "<style>body{font:14px system-ui;margin:2rem;color:#172033}section{margin:2rem 0}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccd5e0;padding:.55rem;vertical-align:top}pre{white-space:pre-wrap;margin:0;max-width:38rem}div{overflow:auto}</style>"
+        "</head><body><main><header><h1>Run comparison export</h1>"
+        f"<p>{_escaped(result.get('semantic_note', ''))}</p></header>"
+        "<section><h2>Run metadata</h2><table><thead><tr><th>Run</th><th>Database</th><th>Run ID</th><th>Timestamp UTC</th><th>Mode</th><th>Status</th><th>Sanitized source identity</th></tr></thead>"
+        f"<tbody>{''.join(run_rows)}</tbody></table></section>"
+        f"<section><h2>Warnings</h2><ul>{warnings}</ul></section>"
+        + _summary_html("Global summary", result.get("summary", {}))
+    )
     interval_columns = ["A_TO_B"] + (["B_TO_C", "A_TO_C"] if "C" in labels else [])
     for category, payload in result.get("categories", {}).items():
         headers = ["Identity", "Primary status", "Timeline events", "Availability evidence", "Pair evidence"]
@@ -127,7 +154,18 @@ def _static_html(result: dict[str, Any]) -> str:
             )
         )
         header_html = "".join(f"<th scope='col'>{_escaped(name)}</th>" for name in headers)
-        body = []
+        availability = "; ".join(
+            f"{label}={item.get('state', 'UNKNOWN')} ({item.get('reason', '')})"
+            for label, item in payload.get("availability_evidence", {}).items()
+        )
+        yield (
+            f"<section><h2>{_escaped(category)}</h2>"
+            f"<p><strong>Source:</strong> {_escaped(payload.get('path', ''))}. "
+            f"<strong>Evidence status:</strong> {_escaped(payload.get('status', 'UNKNOWN'))}. "
+            f"<strong>Availability:</strong> {_escaped(availability)}.</p>"
+            + _summary_html("Category summary", payload.get("summary", {}))
+            + f"<div><table><thead><tr>{header_html}</tr></thead><tbody>"
+        )
         for row in payload.get("rows", []):
             cells = [
                 _pre(row.get("identity", {})),
@@ -152,106 +190,192 @@ def _static_html(result: dict[str, Any]) -> str:
             )
             cells.append(_pre(row.get("numeric_deltas", {})))
             cells.append(_definition_html(row, labels))
-            body.append("<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
-        if not body:
-            body.append(f"<tr><td colspan='{len(headers)}'>No comparison rows in this category.</td></tr>")
-        availability = "; ".join(
-            f"{label}={item.get('state', 'UNKNOWN')} ({item.get('reason', '')})"
-            for label, item in payload.get("availability_evidence", {}).items()
-        )
-        sections.append(
-            f"<section><h2>{_escaped(category)}</h2>"
-            f"<p><strong>Source:</strong> {_escaped(payload.get('path', ''))}. "
-            f"<strong>Evidence status:</strong> {_escaped(payload.get('status', 'UNKNOWN'))}. "
-            f"<strong>Availability:</strong> {_escaped(availability)}.</p>"
-            + _summary_html("Category summary", payload.get("summary", {}))
-            + f"<div><table><thead><tr>{header_html}</tr></thead><tbody>{''.join(body)}</tbody></table></div></section>"
-        )
-    return (
-        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        "<title>Run comparison export</title>"
-        "<style>body{font:14px system-ui;margin:2rem;color:#172033}section{margin:2rem 0}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccd5e0;padding:.55rem;vertical-align:top}pre{white-space:pre-wrap;margin:0;max-width:38rem}div{overflow:auto}</style>"
-        "</head><body><main><header><h1>Run comparison export</h1>"
-        f"<p>{_escaped(result.get('semantic_note', ''))}</p></header>"
-        "<section><h2>Run metadata</h2><table><thead><tr><th>Run</th><th>Database</th><th>Run ID</th><th>Timestamp UTC</th><th>Mode</th><th>Status</th><th>Sanitized source identity</th></tr></thead>"
-        f"<tbody>{''.join(run_rows)}</tbody></table></section>"
-        f"<section><h2>Warnings</h2><ul>{warnings}</ul></section>"
-        + _summary_html("Global summary", result.get("summary", {}))
-        + "".join(sections)
-        + "</main></body></html>\n"
-    )
+            yield "<tr>"
+            for cell in cells:
+                yield "<td>"
+                yield cell
+                yield "</td>"
+            yield "</tr>"
+        if not payload.get("rows"):
+            yield f"<tr><td colspan='{len(headers)}'>No comparison rows in this category.</td></tr>"
+        yield "</tbody></table></div></section>"
+    yield "</main></body></html>\n"
 
 
-def export_comparison(result: dict[str, Any], output_root: Path, *, fixed_names: bool = False) -> dict[str, Path]:
-    if fixed_names:
-        destination = ensure_contained_directory(output_root)
-        stem = "DATABASE_COMPARISON"
-    else:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
-        destination = ensure_contained_directory(
-            output_root,
-            ("comparisons", f"compare_{stamp}"),
-        )
-        stem = "comparison"
+def export_comparison(
+    result: dict[str, Any], output_root: Path, *, fixed_names: bool = False,
+    limits: ComparisonLimits = DEFAULT_LIMITS, check: Callable[[], None] | None = None,
+) -> dict[str, Path]:
+    budget = ComparisonBudget(limits)
+    def ensure_active() -> None:
+        budget.check()
+        if check is not None:
+            check()
+    try:
+        with comparison_slot(), ExitStack() as cleanup:
+            staging = cleanup.enter_context(private_workspace(
+                "documenter-comparison-export-", retry_sharing_violations=True,
+            ))
+            ensure_active()
+            wire_size(result, limits.result_bytes)
+            for payload in result["categories"].values():
+                budget.account_result_rows(len(payload["rows"]))
+            stem = "DATABASE_COMPARISON" if fixed_names else "comparison"
+            paths = _write_comparison(result, staging, stem, budget, ensure_active)
+            ensure_active()
+
+            def before_publish() -> None:
+                # The destination already holds a private copy. Remove the source staging
+                # and check the deadline/authorization before making that copy final.
+                cleanup.close()
+                ensure_active()
+
+            if fixed_names:
+                destination = ensure_contained_directory(output_root)
+                _publish_fixed(paths, destination, limits, ensure_active, before_publish=before_publish)
+            else:
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+                destination = new_contained_path(output_root, ("comparisons", f"compare_{stamp}"))
+                publish_directory(
+                    staging, destination, before_publish=before_publish, retry_sharing_violations=True,
+                )
+            return {name: destination / path.name for name, path in paths.items()}
+    except PrivateWorkspaceCleanupError as error:
+        failure = ComparisonProcessError(error.code, str(error))
+        if error.code in getattr(error, "__notes__", ()):
+            failure.add_note(error.code)
+        raise failure from None
+
+
+def _publish_fixed(
+    paths: dict[str, Path], destination: Path, limits: ComparisonLimits, check: Callable[[], None],
+    *, before_publish: Callable[[], None],
+) -> None:
+    """Commit the legacy flat-file layout after all outputs and backups are ready."""
+    tree = ArtifactTree(destination)
+    committed = False
+    try:
+        with private_workspace(
+            ".documenter-comparison-fixed-", parent_path=destination, retry_sharing_violations=True,
+        ) as private:
+            previous = {}
+            staged = {}
+            for path in paths.values():
+                candidate = private / f"new-{path.name}"
+                with candidate.open("xb") as handle:
+                    copy_verified(ArtifactTree(path.parent), path.name, handle, remaining=limits.export_bytes, check=check)
+                staged[path.name] = candidate
+            remaining = limits.export_bytes
+            for path in paths.values():
+                try:
+                    size = tree.metadata(path.name).st_size
+                except FileNotFoundError:
+                    continue
+                require_size(size, remaining, "EXPORT_BYTES_LIMIT")
+                backup = private / path.name
+                with backup.open("xb") as handle:
+                    copy_verified(tree, path.name, handle, remaining=remaining, check=check)
+                remaining -= size
+                previous[path.name] = backup
+            with tree._directory(()) as (directory, descriptor):
+                def target(name: str):
+                    return directory / name if descriptor is None else name
+
+                before_publish()
+                installed = []
+                try:
+                    for name, source in staged.items():
+                        os.replace(source, target(name), dst_dir_fd=descriptor)
+                        installed.append(name)
+                except OSError:
+                    for name in reversed(installed):
+                        if name in previous:
+                            os.replace(previous[name], target(name), dst_dir_fd=descriptor)
+                        else:
+                            os.unlink(target(name), dir_fd=descriptor)
+                    raise
+
+            committed = True
+    except PrivateWorkspaceCleanupError as error:
+        if not committed:
+            raise
+        # Complete replacements are already final. The private rollback backup can
+        # survive a sharing violation without changing the outcome of the export.
+        _LOG.warning("%s: committed comparison export retained a private rollback workspace.", error.code)
+
+
+def _write_comparison(
+    result: dict[str, Any], destination: Path, stem: str, budget: ComparisonBudget, check: Callable[[], None],
+) -> dict[str, Path]:
     json_path = destination / f"{stem}.json"
     csv_path = destination / f"{stem}.csv"
     html_path = destination / f"{stem}.html"
-    with json_path.open("w", encoding="utf-8") as handle:
-        json.dump(result, handle, indent=2, default=str)
-        handle.write("\n")
-    with csv_path.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=(
-                "category",
-                "status",
-                "category_availability",
-                "row_availability",
-                "pair_availability",
-                "pair_context",
-                "identity",
-                "timeline_events",
-                "intervals",
-                "runs",
-                "field_comparisons",
-                "diagnostics",
-                "diagnostic_changes",
-                "numeric_deltas",
-                "definitions",
-                "definition_diffs",
-                "definition_evidence",
-                "definition_difference_notes",
-            ),
-        )
-        writer.writeheader()
+    def sink(handle):
+        return LimitedWriter(handle, budget, budget.limits.export_bytes, "EXPORT_BYTES_LIMIT", check=check)
+
+    with json_path.open("w", encoding="utf-8", newline="") as handle:
+        output = sink(handle)
+        json.dump({**result, CSV_REPRESENTATION_FIELD: CSV_REPRESENTATION}, output, indent=2, default=str)
+        output.write("\n")
+    current = result.get("sql_agent_evidence_schema") == AGENT_EVIDENCE_SCHEMA
+    fields = ((AGENT_EVIDENCE_SCHEMA,) if current else ()) + (
+        CSV_REPRESENTATION_FIELD,
+        "category",
+        "status",
+        "category_availability",
+        "row_availability",
+        "pair_availability",
+        "pair_context",
+        "identity",
+        "timeline_events",
+        "intervals",
+        "runs",
+        "field_comparisons",
+        "diagnostics",
+        "diagnostic_changes",
+        "numeric_deltas",
+        "definitions",
+        "definition_diffs",
+        "definition_evidence",
+        "definition_difference_notes",
+    )
+
+    def records():
         for category, payload in result["categories"].items():
             category_availability = json.dumps(
                 _compact_category_availability(payload.get("availability_evidence", {})),
                 sort_keys=True,
             )
             for row in payload["rows"]:
-                writer.writerow(
-                    {
-                        "category": category,
-                        "status": row["status"],
-                        "category_availability": category_availability,
-                        "row_availability": json.dumps(row.get("availability", {}), sort_keys=True),
-                        "pair_availability": json.dumps(row.get("pair_availability", {}), sort_keys=True),
-                        "pair_context": json.dumps(row.get("pair_context", {}), sort_keys=True),
-                        "identity": json.dumps(row["identity"], sort_keys=True),
-                        "timeline_events": json.dumps(row.get("timeline_events", []), sort_keys=True),
-                        "intervals": json.dumps(row["intervals"], sort_keys=True),
-                        "runs": json.dumps(row["runs"], sort_keys=True),
-                        "field_comparisons": json.dumps(row.get("field_comparisons", {}), sort_keys=True),
-                        "diagnostics": json.dumps(row.get("diagnostics", {}), sort_keys=True),
-                        "diagnostic_changes": json.dumps(row.get("diagnostic_changes", {}), sort_keys=True),
-                        "numeric_deltas": json.dumps(row.get("numeric_deltas", {}), sort_keys=True),
-                        "definitions": json.dumps(row.get("definitions", {}), sort_keys=True),
-                        "definition_diffs": json.dumps(row.get("definition_diffs", {}), sort_keys=True),
-                        "definition_evidence": json.dumps(row.get("definition_evidence", {}), sort_keys=True),
-                        "definition_difference_notes": json.dumps(row.get("definition_difference_notes", {}), sort_keys=True),
-                    }
-                )
-    html_path.write_text(_static_html(result), encoding="utf-8")
+                check()
+                yield {
+                    CSV_REPRESENTATION_FIELD: CSV_REPRESENTATION,
+                    **({AGENT_EVIDENCE_SCHEMA: "verified projection"} if current else {}),
+                    "category": category,
+                    "status": row["status"],
+                    "category_availability": category_availability,
+                    "row_availability": json.dumps(row.get("availability", {}), sort_keys=True),
+                    "pair_availability": json.dumps(row.get("pair_availability", {}), sort_keys=True),
+                    "pair_context": json.dumps(row.get("pair_context", {}), sort_keys=True),
+                    "identity": json.dumps(row["identity"], sort_keys=True),
+                    "timeline_events": json.dumps(row.get("timeline_events", []), sort_keys=True),
+                    "intervals": json.dumps(row["intervals"], sort_keys=True),
+                    "runs": json.dumps(row["runs"], sort_keys=True),
+                    "field_comparisons": json.dumps(row.get("field_comparisons", {}), sort_keys=True),
+                    "diagnostics": json.dumps(row.get("diagnostics", {}), sort_keys=True),
+                    "diagnostic_changes": json.dumps(row.get("diagnostic_changes", {}), sort_keys=True),
+                    "numeric_deltas": json.dumps(row.get("numeric_deltas", {}), sort_keys=True),
+                    "definitions": json.dumps(row.get("definitions", {}), sort_keys=True),
+                    "definition_diffs": json.dumps(row.get("definition_diffs", {}), sort_keys=True),
+                    "definition_evidence": json.dumps(row.get("definition_evidence", {}), sort_keys=True),
+                    "definition_difference_notes": json.dumps(row.get("definition_difference_notes", {}), sort_keys=True),
+                }
+
+    with csv_path.open("w", encoding="utf-8-sig", newline="") as handle:
+        budget.account_output(3, budget.limits.export_bytes, "EXPORT_BYTES_LIMIT")
+        write_records(sink(handle), fields, (tuple(row[key] for key in fields) for row in records()), spreadsheet=True)
+    with html_path.open("w", encoding="utf-8", newline="") as handle:
+        output = sink(handle)
+        for chunk in _static_html(result):
+            output.write(chunk)
     return {"json": json_path, "csv": csv_path, "html": html_path}

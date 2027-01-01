@@ -6,10 +6,13 @@ import hashlib
 import re
 from typing import Any
 
-from ..programmable_queries import PROGRAMMABLE_QUERIES, SQL_AGENT_QUERY
+from ..agent_evidence import (
+    AGENT_EVIDENCE_SCHEMA, AGENT_SKIP_REASONS, JOB_HEADERS, SQL_AGENT_PIPELINE_HEADERS, SQL_AGENT_REFERENCE_HEADERS,
+)
+from ..programmable_queries import PROGRAMMABLE_QUERIES
 from ..redaction import redact_text
 from ..runtime import write_csv as _csv, write_markdown as _md
-from .agent import SQL_AGENT_PIPELINE_HEADERS, SQL_AGENT_REFERENCE_HEADERS, analyze_agent_steps
+from .agent import analyze_agent_steps
 from .static_sql import (
     DEFINITION_FINGERPRINT_COLUMNS,
     definition_references as _definition_references,
@@ -50,7 +53,7 @@ class LineageStagesMixin:
             rows.append({"origin": f"{dep.get('source_schema')}.{dep.get('source_object')}", "source": f"{dep.get('target_schema')}.{dep.get('target_object')}", "transformation": dep.get("source_type"), "destination": "UNKNOWN", "schedule": "UNKNOWN", "read_write_evidence": "CATALOG REFERENCE; DIRECTION UNKNOWN", "external_dependency": bool(dep.get("target_server") or dep.get("target_database")), "classification": "HISTORICAL_OR_UNKNOWN", "confidence": "MEDIUM" if dep.get("referenced_id") else "LOW", "evidence_class": "FACT" if dep.get("referenced_id") else "INFERENCE"})
         rows.extend(dict(edge) for edge in self.data.get("sql_agent_pipeline_edges", []))
         self.data["pipelines"] = rows
-        _csv(self.artifact("PIPELINE_CATALOGUE.csv"), ("origin", "source", "transformation", "destination", "schedule", "read_write_evidence", "external_dependency", "classification", "confidence", "evidence_class", "job_name", "step_id", "step_name", "subsystem", "operation", "reference_kind", "dynamic_sql_opaque"), rows)
+        _csv(self.artifact("PIPELINE_CATALOGUE.csv"), ("origin", "source", "transformation", "destination", "schedule", "read_write_evidence", "external_dependency", "classification", "confidence", "evidence_class", "job_name", "step_id", "step_name", "subsystem", "operation", "reference_kind", "dynamic_sql_opaque", "agent_evidence_schema"), rows)
 
     def prompt12_external(self) -> None:
         rows = []
@@ -169,6 +172,7 @@ class LineageStagesMixin:
                 "source_server": "[SANITIZED]", "source_database": reference.get("source_database") or self.database,
                 "source_schema": "SQL_AGENT", "source_object": reference.get("job_name"),
                 "source_type": "SQL_AGENT_STEP",
+                "agent_evidence_schema": AGENT_EVIDENCE_SCHEMA,
                 "source_column": f"step {reference.get('step_id', '')}: {reference.get('step_name', '')}".strip(),
                 "target_server": reference.get("target_server", ""),
                 "target_database": reference.get("target_database", ""),
@@ -248,19 +252,35 @@ class LineageStagesMixin:
                         "source_type": category[:-1].upper(), **reference,
                     })
         self.data["static_references"] = static_references
-        raw_jobs = self.fetch(SQL_AGENT_QUERY, prompt="05", optional=True) if self.settings.discover_sql_agent_jobs else []
+        if self.cursor is None:
+            reason = "DISABLED" if not self.settings.discover_sql_agent_jobs else "NOT_REACHED"
+            raw_jobs = []
+        else:
+            reason, raw_jobs = self.cursor.read_sql_agent(self.settings)
+        catalog = {
+            (row.get("schema_name"), row.get("object_name")): category
+            for category in ("tables", "views", "procedures")
+            for row in self.data.get(category, [])
+        }
         jobs, agent_references, agent_pipeline_edges = analyze_agent_steps(
-            raw_jobs,
+            raw_jobs, database=self.database, catalog=catalog,
+            static_lineage=self.settings.sql_agent_approve_static_lineage,
             sensitive_values=self.sensitive_values,
         )
+        if len(jobs) != len(raw_jobs):
+            reason = "METADATA_UNRECOGNIZED"
+        del raw_jobs
+        self.data["sql_agent_status"] = reason
+        if reason not in AGENT_SKIP_REASONS and reason != "COLLECTED":
+            self.errors.append({
+                "prompt": "05", "stage": "programmable", "database": self.database,
+                "schema_name": "", "object_name": "", "query_name": "sql_agent_metadata",
+                "error_type": "SqlAgentMetadataUnavailable", "sanitized_message": reason,
+                "impact": "SQL Agent metadata limited", "continuation": "Recorded and continued",
+            })
         self.data["sql_agent_jobs"] = jobs
         self.data["sql_agent_step_references"] = agent_references
         self.data["sql_agent_pipeline_edges"] = agent_pipeline_edges
-        job_headers = list(jobs[0]) if jobs else (
-            "server_name", "job_name", "job_enabled", "description", "step_id", "step_name",
-            "subsystem", "command_sha256", "database_name", "schedule_name",
-            "command_text_sanitized", "invocation_hint", "command_classification", "dynamic_sql_opaque",
-        )
-        _csv(self.artifact("SQL_AGENT_JOB_CATALOGUE.csv"), job_headers, jobs)
+        _csv(self.artifact("SQL_AGENT_JOB_CATALOGUE.csv"), JOB_HEADERS, jobs)
         _csv(self.artifact("SQL_AGENT_STEP_REFERENCES.csv"), SQL_AGENT_REFERENCE_HEADERS, agent_references)
         _csv(self.artifact("SQL_AGENT_PIPELINE_EDGES.csv"), SQL_AGENT_PIPELINE_HEADERS, agent_pipeline_edges)

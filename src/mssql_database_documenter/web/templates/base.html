@@ -10,6 +10,7 @@
   <script defer src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
   <script defer src="{{ url_for('static', filename='js/browser.js') }}"></script>
   <script defer src="{{ url_for('static', filename='js/compare.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='js/session.js') }}"></script>
 </head>
 <body>
   <div class="app-layout">
@@ -19,7 +20,11 @@
       <span class="safety-pill">● localhost · read only</span>
     </aside>
     <div class="app-content">
-      <header class="contextbar"><div><span class="context-label">Current workspace</span><strong>{% block page_context %}{{ title }}{% endblock %}</strong></div><span class="context-safety">Guarded local session</span></header>
+      <header class="contextbar"><div><span class="context-label">Current workspace</span><strong>{% block page_context %}{{ title }}{% endblock %}</strong></div><form method="post" action="{{ url_for('operator.logout') }}"
+          data-operator-form data-success="{{ url_for('operator.login') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="secondary" type="submit">Sign out</button>
+        </form></header>
       <main class="shell">{% block content %}{% endblock %}</main>
       <footer>MSSQL Documenter {{ tool_version }} candidate. Release approval is separate. Local application bound to loopback only. No arbitrary SQL or shell execution.</footer>
     </div>

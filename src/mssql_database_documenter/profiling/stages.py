@@ -5,22 +5,22 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ..csv_contract import CsvContractError, validate_headers
 from ..inventory import safe_path_component
 from ..runtime import object_key as _object_key, quote_identifier as _qid
 from ..runtime import write_csv as _csv, write_markdown as _md
 from . import (
     SENSITIVE_CATEGORIES, build_sample_plan, known_row_estimate as _known_row_estimate,
-    DataReadProofContext, evaluate_run_data_read_safety,
+    DataReadProofContext, evaluate_run_data_read_safety, read_size_estimates,
     sample_failure_status, sample_order_columns, sanitize_sample_rows,
     within_safety_threshold as _within_safety_threshold,
 )
-from .policy import (
-    NUMERIC_TYPES, SKIP_PROFILE_TYPES, STRING_TYPES,
-    mask as _mask, type_family as _type_family,
-)
+from .read_safety import _integer
+from .read_sql import column_profile_sql, low_cardinality_sql
+from .policy import SKIP_PROFILE_TYPES, mask as _mask, type_family as _type_family
 from .extrema import (
     EXTREMA_SEMANTICS_VERSION, base_type_name, extrema_plan,
-    distribution_select_sql, extrema_select_sql, serialize_extremum,
+    serialize_extremum,
 )
 
 
@@ -174,56 +174,78 @@ class ProfilingStagesMixin:
         sample_index: list[dict[str, Any]] = []
         sample_rows_by_object: dict[str, list[dict[str, Any]]] = {}
         sample_sensitivity: dict[tuple[str, str, str], Any] = {}
-        sizes = {_object_key(row): row for row in self.data.get("table_sizes", [])}
+        sizes = read_size_estimates(self.data.get("table_sizes", ()))
         property_text: dict[tuple[str, str, str], str] = {}
         for prop in self.data.get("extended_properties", []):
             prop_key = (str(prop.get("schema_name") or ""), str(prop.get("object_name") or ""), str(prop.get("column_name") or ""))
             property_text[prop_key] = property_text.get(prop_key, "") + " " + str(prop.get("property_value") or "")
         for (schema, obj, object_type), columns in sorted(columns_by_object.items()):
             key = f"{schema}.{obj}"
-            ordered_columns = sorted(columns, key=lambda item: int(item["column_id"]))
+            ordered_columns = sorted(columns, key=lambda item: _integer(item.get("column_id")) or 0)
+            root_id = columns[0].get("object_id")
+            if any(column.get("object_id") != root_id for column in columns):
+                root_id = None
             safe_columns = [
                 col for col in ordered_columns
                 if not col.get("is_computed") and not col.get("is_hidden")
             ]
             headers = [str(col["column_name"]) for col in safe_columns]
+            try:
+                validate_headers(headers)
+            except CsvContractError as exc:
+                sample_index.append({
+                    "schema_name": schema, "object_name": obj, "object_type": object_type,
+                    "requested_rows": self.mode_policy.sample_row_limit, "returned_rows": "",
+                    "ordering_strategy": "NOT_APPLICABLE", "status": "SKIPPED_INVALID_SAMPLE_CSV_HEADER",
+                    "eligibility_reason": str(exc), "eligibility_evidence": "COLUMN_CATALOGUE",
+                    "masked_sensitive_column_count": 0,
+                })
+                continue
             primary_keys = [row for row in self.data.get("primary_keys", []) if row.get("schema_name") == schema and row.get("object_name") == obj]
             indexes = [row for row in self.data.get("indexes", []) if row.get("schema_name") == schema and row.get("object_name") == obj]
             order_columns = sample_order_columns(
                 object_type, headers, primary_keys, indexes,
+            )
+            safety = evaluate_run_data_read_safety(
+                self, schema_name=schema, object_name=obj, object_id=root_id, object_type=object_type,
+                proof_context=DataReadProofContext(
+                    "BOUNDED_SAMPLE", projected_columns=tuple(headers), order_columns=order_columns,
+                    column_ids=tuple(col.get("column_id") for col in safe_columns),
+                ),
             )
             plan = build_sample_plan(
                 schema_name=schema, object_name=obj, object_type=object_type,
                 requested_rows=self.mode_policy.sample_row_limit,
                 sample_tables=self.mode_policy.sample_tables, sample_views=self.mode_policy.sample_views,
                 sample_large_tables=self.mode_policy.sample_large_tables,
-                estimated_rows=_known_row_estimate(sizes, key),
+                estimated_rows=_known_row_estimate(sizes, (schema, obj)),
                 profile_large_table_threshold=self.mode_policy.profile_row_threshold,
                 primary_keys=primary_keys, indexes=indexes,
-                read_safety=evaluate_run_data_read_safety(
-                    self, schema_name=schema, object_name=obj, object_type=object_type,
-                    proof_context=DataReadProofContext(
-                        "BOUNDED_SAMPLE", projected_columns=tuple(headers),
-                        order_columns=order_columns,
-                        column_ids=tuple(int(col["column_id"]) for col in safe_columns),
-                    ),
-                ),
+                read_safety=safety,
                 projection_columns=headers,
             )
             raw_rows: list[dict[str, Any]] = []
             status = plan.status
+            csv_failure = ""
             if plan.enabled:
                 error_count = len(self.errors)
                 try:
                     raw_rows = self.fetch_dynamic(
                         plan.sql, prompt="08", stage="samples", schema=schema, obj=obj,
-                        query_name="bounded_sample",
+                        query_name="bounded_sample", read_proofs=(safety,),
                     )
+                except CsvContractError as exc:
+                    csv_failure = str(exc)
+                    status = "FAILED_SAMPLE_CSV_RESULT"
                 except Exception as exc:
                     status = sample_failure_status(exc)
                 else:
                     if len(self.errors) > error_count:
                         status = sample_failure_status(self.errors[-1].get("sanitized_message", ""))
+                    elif any(row.keys() != set(headers) for row in raw_rows):
+                        csv_failure = "CSV_SAMPLE_RESULT_WIDTH"
+                        status = "FAILED_SAMPLE_CSV_RESULT"
+                        raw_rows = []
                     else:
                         status = "SAMPLED" if raw_rows else "EMPTY"
             sanitized = sanitize_sample_rows(
@@ -245,14 +267,16 @@ class ProfilingStagesMixin:
                     "confidence": result.confidence, "evidence": result.evidence,
                 })
             safe_rows = list(sanitized.rows)
-            _csv(self.root / "14_Samples" / f"{safe_path_component(schema)}__{safe_path_component(obj)}.csv", headers, safe_rows)
+            if not csv_failure:
+                path = self.root / "14_Samples" / f"{safe_path_component(schema)}__{safe_path_component(obj)}.csv"
+                _csv(path, headers, safe_rows, strict_rows=True)
             sample_rows_by_object[key] = safe_rows
             sample_index.append({
                 "schema_name": schema, "object_name": obj, "object_type": object_type,
-                "requested_rows": plan.requested_rows, "returned_rows": len(safe_rows),
+                "requested_rows": plan.requested_rows, "returned_rows": len(safe_rows) if status in {"SAMPLED", "EMPTY"} else "",
                 "ordering_strategy": plan.ordering_strategy, "status": status,
-                "eligibility_reason": plan.eligibility_reason,
-                "eligibility_evidence": plan.eligibility_evidence,
+                "eligibility_reason": csv_failure or plan.eligibility_reason,
+                "eligibility_evidence": "CURSOR_RESULT" if csv_failure else plan.eligibility_evidence,
                 "projected_column_count": len(headers),
                 "omitted_computed_or_hidden_column_count": len(ordered_columns) - len(headers),
                 "masked_sensitive_column_count": sanitized.masked_sensitive_column_count,
@@ -265,7 +289,7 @@ class ProfilingStagesMixin:
         _csv(self.artifact("SAMPLE_INDEX.csv"), ("schema_name", "object_name", "object_type", "requested_rows", "returned_rows", "ordering_strategy", "status", "eligibility_reason", "eligibility_evidence", "masked_sensitive_column_count"), sample_index)
 
     def prompt07_profile(self) -> None:
-        sizes = {_object_key(row): row for row in self.data.get("table_sizes", [])}
+        sizes = read_size_estimates(self.data.get("table_sizes", ()))
         property_text: dict[tuple[str, str, str], str] = {}
         for prop in self.data.get("extended_properties", []):
             prop_key = (str(prop.get("schema_name") or ""), str(prop.get("object_name") or ""), str(prop.get("column_name") or ""))
@@ -285,7 +309,7 @@ class ProfilingStagesMixin:
                 name, schema=schema, table=table, extended_property=description,
             )
             category, masking_action = classification.category, classification.action
-            table_key = f"{schema}.{table}"
+            table_key = (schema, table)
             known_estimate = _known_row_estimate(sizes, table_key)
             estimated: int | str = known_estimate if known_estimate is not None else ""
             base = {
@@ -333,11 +357,11 @@ class ProfilingStagesMixin:
                     (table_key, name),
                     evaluate_run_data_read_safety(
                         self, schema_name=schema, object_name=table,
-                        object_type="USER_TABLE",
+                        object_id=column.get("object_id"), object_type="USER_TABLE",
                         proof_context=DataReadProofContext(
                             "COLUMN_PROFILE", projected_columns=(name,),
                             predicate_columns=(name,),
-                            column_ids=(int(column["column_id"]),),
+                            column_ids=(column.get("column_id"),),
                         ),
                     ),
                 )
@@ -356,35 +380,11 @@ class ProfilingStagesMixin:
                     "extrema_serialization": plan.serialization,
                     "extrema_reason": plan.reason,
                 })
-                extras = []
-                if base_dtype in STRING_TYPES:
-                    extras.extend((
-                        f"SUM(CASE WHEN {qcol} = '' THEN 1 ELSE 0 END) AS empty_string_count",
-                        f"SUM(CASE WHEN {qcol} IS NOT NULL AND LTRIM(RTRIM({qcol})) = '' THEN 1 ELSE 0 END) AS whitespace_string_count",
-                        f"MIN(LEN({qcol})) AS minimum_length", f"MAX(LEN({qcol})) AS maximum_length",
-                    ))
-                if base_dtype in NUMERIC_TYPES or base_dtype == "bit":
-                    extras.append(f"SUM(CASE WHEN {qcol} = 0 THEN 1 ELSE 0 END) AS zero_count")
-                if base_dtype in NUMERIC_TYPES:
-                    extras.extend((
-                        f"SUM(CASE WHEN {qcol} < 0 THEN 1 ELSE 0 END) AS negative_count",
-                        f"AVG(CONVERT(float, {qcol})) AS average_numeric",
-                        f"STDEV(CONVERT(float, {qcol})) AS standard_deviation_numeric",
-                    ))
-                if base_dtype == "bit":
-                    extras.extend((
-                        f"SUM(CASE WHEN {qcol} = 1 THEN 1 ELSE 0 END) AS true_count",
-                        f"SUM(CASE WHEN {qcol} = 0 THEN 1 ELSE 0 END) AS false_count",
-                    ))
-                extra_sql = (", " + ", ".join(extras)) if extras else ""
-                distinct_sql = f"COUNT_BIG(DISTINCT {qcol})" if self.mode_policy.low_cardinality_limit else "CAST(NULL AS bigint)"
-                sql = (
-                    f"SELECT COUNT_BIG(*) AS total_rows, COUNT_BIG({qcol}) AS non_null_count, "
-                    f"{distinct_sql} AS distinct_count, "
-                    f"{extrema_select_sql(plan)}{extra_sql} "
-                    f"FROM {_qid(schema)}.{_qid(table)}"
+                sql = column_profile_sql(schema, table, name, plan, distinct=bool(self.mode_policy.low_cardinality_limit))
+                result = self.fetch_dynamic(
+                    sql, prompt="07", stage="column_profile", schema=schema, obj=table,
+                    query_name=name, read_proofs=(safety,),
                 )
-                result = self.fetch_dynamic(sql, prompt="07", stage="column_profile", schema=schema, obj=table, query_name=name)
                 if result:
                     first = dict(result[0])
                     try:
@@ -434,11 +434,11 @@ class ProfilingStagesMixin:
                     base["profile_status"] = "PROFILED"
                     if plan.supported and self.mode_policy.low_cardinality_limit and distinct_count is not None and distinct_count <= self.mode_policy.low_cardinality_limit:
                         distribution_limit = self.mode_policy.low_cardinality_limit + 1
-                        distribution_sql = (
-                            f"SELECT TOP ({distribution_limit}) {distribution_select_sql(plan, qcol)}, COUNT_BIG(*) AS value_count "
-                            f"FROM {_qid(schema)}.{_qid(table)} GROUP BY {qcol} ORDER BY value_count DESC"
+                        distribution_sql = low_cardinality_sql(schema, table, name, plan, distribution_limit)
+                        distribution = self.fetch_dynamic(
+                            distribution_sql, prompt="07", stage="low_cardinality", schema=schema, obj=table,
+                            query_name=name, read_proofs=(safety,),
                         )
-                        distribution = self.fetch_dynamic(distribution_sql, prompt="07", stage="low_cardinality", schema=schema, obj=table, query_name=name)
                         distribution = [
                             {
                                 **item,
@@ -483,11 +483,12 @@ class ProfilingStagesMixin:
 
     def prompt06_size_shape(self) -> None:
         columns = self.data["columns"]
-        sizes = {_object_key(row): row for row in self.data.get("table_sizes", [])}
-        grouped: dict[str, list[dict[str, Any]]] = {}
+        sizes = read_size_estimates(self.data.get("table_sizes", ()))
+        grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for row in columns:
             if row.get("object_type") == "USER_TABLE":
-                grouped.setdefault(_object_key(row), []).append(row)
+                key = str(row["schema_name"]), str(row["object_name"])
+                grouped.setdefault(key, []).append(row)
         rows = []
         for key, cols in sorted(grouped.items()):
             size = sizes.get(key, {})
@@ -501,10 +502,13 @@ class ProfilingStagesMixin:
                 self.mode_policy.exact_counts
                 and _within_safety_threshold(sizes, key, self.mode_policy.exact_count_ceiling)
             ):
-                schema_name, object_name = key.split(".", 1)
+                schema_name, object_name = key
+                root_id = cols[0].get("object_id")
+                if any(column.get("object_id") != root_id for column in cols):
+                    root_id = None
                 safety = evaluate_run_data_read_safety(
                     self, schema_name=schema_name, object_name=object_name,
-                    object_type="USER_TABLE",
+                    object_id=root_id, object_type="USER_TABLE",
                     proof_context=DataReadProofContext(
                         "EXACT_ROW_COUNT", count_only=True,
                     ),
@@ -516,11 +520,12 @@ class ProfilingStagesMixin:
                     exact = self.fetch_dynamic(
                         f"SELECT COUNT_BIG(*) AS exact_rows FROM {_qid(schema_name)}.{_qid(object_name)}",
                         prompt="06", stage="exact_row_count", schema=schema_name, obj=object_name,
-                        query_name="configured_exact_row_count",
+                        query_name="configured_exact_row_count", read_proofs=(safety,),
                     )
                     exact_count_status = "EXECUTED_EMPTY"
-                    if exact:
-                        row_count = int(exact[0].get("exact_rows") or 0)
+                    count = _integer(exact[0].get("exact_rows")) if len(exact) == 1 else None
+                    if count is not None and count >= 0:
+                        row_count = count
                         row_count_type = "EXACT"
                         exact_count_status = "EXACT"
                         size["row_count"] = row_count

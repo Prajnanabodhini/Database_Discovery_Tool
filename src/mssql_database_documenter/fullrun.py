@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from .analysis.stages import AnalysisStagesMixin
+from .comparison.coverage import COVERED_CATALOGUES, IDENTITY_QUERY, QueryObservation, observe_query, observes_identity
+from .csv_contract import CsvContractError
 from .config import Settings
-from .connection import ConnectionCleanupError, connect
+from .connection import ConnectionCleanupError, connect, open_read_only_cursor, require_observed_database
 from .contracts import EVIDENCE_CLASSES, EXTRA_OUTPUTS, REQUIRED_OUTPUTS
 from .evidence_safety import audit_run_evidence
 from .inventory import OUTPUT_FOLDERS, _new_run_directory, safe_path_component
@@ -25,7 +27,7 @@ from .lineage.static_sql import (
 from .lineage.stages import LineageStagesMixin
 from .metadata.support import FEATURE_SUPPORT_HEADERS, feature_support_markdown, is_unsupported_metadata_error, support_record
 from .mode_policy import resolve_mode_policy
-from .programmable_queries import PROGRAMMABLE_QUERIES, SQL_AGENT_QUERY
+from .programmable_queries import PROGRAMMABLE_QUERIES, SQL_AGENT_QUERIES
 from .profiling import (
     build_sample_plan, classify_sensitivity, load_sensitivity_overrides, mask_value,
     sample_failure_status, sanitize_sample_rows,
@@ -36,6 +38,8 @@ from .profiling.policy import (
     NUMERIC_TYPES, SKIP_PROFILE_TYPES, STRING_TYPES,
     classification as _classification, mask as _mask, type_family as _type_family,
 )
+from .profiling.read_safety import READ_CATALOGUE_FIELDS, DataReadSafetyDecision
+from .profiling.read_sql import validate_proved_read_sql
 from .profiling.stages import ProfilingStagesMixin
 from .queries import METADATA_QUERIES, QUERIES, SECURITY_METADATA_QUERIES, QuerySpec
 from .redaction import redact_text
@@ -48,7 +52,8 @@ from .runtime import (
     quote_identifier as _qid, sql_is_safe as _safe,
     write_csv as _csv, write_json as _json, write_markdown as _md,
 )
-from .safety import ReadOnlyCursor, validate_read_only_sql
+from .safety import ReadOnlyCursor, validate_read_only_sql, validate_registered_sql
+
 
 class _RequestedStageComplete(Exception):
     """Internal control flow used after a requested stage passes."""
@@ -76,11 +81,16 @@ class SequentialRun(
     ) -> None:
         self.settings = settings.with_database_override(database)
         self.database = self.settings.selected_databases(required=True)[0]
+        self.settings.transport_configuration()
         self.mode_policy = resolve_mode_policy(self.settings)
         self.run_id, self.root = _new_run_directory(self.settings.output_root, self.database)
         self.errors: list[dict[str, Any]] = []
         self.status: list[dict[str, Any]] = []
         self.data: dict[str, Any] = {}
+        self.read_safety_catalogues: set[str] = set()
+        self.comparison_identity_observed = False
+        self.comparison_catalogue_observations: dict[str, QueryObservation] = {}
+        self._read_safety_token = object()
         self.sensitive_values = (self.settings.password, self.settings.username, self.settings.server)
         self.mask_salt = hashlib.sha256(f"mssql-database-documenter|{self.database}".encode()).hexdigest()
         self.sensitivity_overrides = load_sensitivity_overrides(self.settings.sensitivity_overrides_file)
@@ -174,27 +184,62 @@ class SequentialRun(
         })
 
     def fetch(self, query: QuerySpec, *, prompt: str, optional: bool = False) -> list[dict[str, Any]]:
+        required_fields = READ_CATALOGUE_FIELDS.get(query.name)
+        compared = COVERED_CATALOGUES.get(query.name)
+        self.comparison_catalogue_observations.pop(query.name, None)
+        if query is IDENTITY_QUERY:
+            self.comparison_identity_observed = False
+        if required_fields:
+            self.read_safety_catalogues.discard(query.name)
         if self.cursor is None:
             raise RuntimeError("Connection cursor is not initialized")
         try:
             validate_read_only_sql(query.sql)
             self.cursor.execute(query.sql)
             columns = [item[0] for item in self.cursor.description]
-            return [dict(zip(columns, row, strict=True)) for row in self.cursor.fetchall()]
+            rows = [dict(zip(columns, row, strict=True)) for row in self.cursor.fetchall()]
+            if query is IDENTITY_QUERY:
+                self.comparison_identity_observed = observes_identity(columns, rows, self.database)
+            if compared is not None and query is compared.query:
+                observation = observe_query(compared, columns, rows, self.database)
+                if observation is not None:
+                    self.comparison_catalogue_observations[query.name] = observation
+            if (
+                required_fields and len(columns) == len(set(columns))
+                and set(required_fields).issubset(columns)
+                and any(query is registered for registered in QUERIES + METADATA_QUERIES + PROGRAMMABLE_QUERIES)
+            ):
+                self.read_safety_catalogues.add(query.name)
+            return rows
         except Exception as exc:
             self._error(prompt, query.stage, "", "", query.name, exc, "Category unavailable", "Recorded and continued" if optional else "Stage stopped")
             if optional and _is_access_limitation(exc):
                 return []
             raise
 
-    def fetch_dynamic(self, sql: str, *, prompt: str, stage: str, schema: str, obj: str, query_name: str) -> list[dict[str, Any]]:
+    def fetch_dynamic(
+        self, sql: str, *, prompt: str, stage: str, schema: str, obj: str, query_name: str,
+        read_proofs: tuple[DataReadSafetyDecision, ...] = (),
+    ) -> list[dict[str, Any]]:
+        validate_proved_read_sql(
+            sql, stage=stage, database=self.database, schema=schema, obj=obj, decisions=read_proofs,
+            run_token=self._read_safety_token, sample_limit=self.mode_policy.sample_row_limit,
+            distribution_limit=self.mode_policy.low_cardinality_limit + 1,
+        )
         if self.cursor is None:
             raise RuntimeError("Connection cursor is not initialized")
         try:
             validate_read_only_sql(sql)
             self.cursor.execute(sql)
-            columns = [item[0] for item in self.cursor.description]
-            return [dict(zip(columns, row, strict=True)) for row in self.cursor.fetchall()]
+            columns = tuple(item[0] for item in self.cursor.description)
+            if stage == "samples":
+                proof = read_proofs[0].proof
+                if proof is None or columns != proof.context.projected_columns:
+                    raise CsvContractError("CSV_SAMPLE_RESULT_HEADER")
+            rows = self.cursor.fetchall()
+            if stage == "samples" and any(len(row) != len(columns) for row in rows):
+                raise CsvContractError("CSV_SAMPLE_RESULT_WIDTH")
+            return [dict(zip(columns, row, strict=True)) for row in rows]
         except Exception as exc:
             self._error(prompt, stage, schema, obj, query_name, exc, "Object-level evidence unavailable", "Object skipped; stage continued")
             if _is_access_limitation(exc):
@@ -202,13 +247,13 @@ class SequentialRun(
             raise
 
     def prompt02_safety(self) -> None:
-        for query in QUERIES + METADATA_QUERIES + SECURITY_METADATA_QUERIES + PROGRAMMABLE_QUERIES + (SQL_AGENT_QUERY,):
-            validate_read_only_sql(query.sql)
+        for query in QUERIES + METADATA_QUERIES + SECURITY_METADATA_QUERIES + PROGRAMMABLE_QUERIES + SQL_AGENT_QUERIES:
+            validate_registered_sql(query.sql)
         _md(self.root / "00_Run_Metadata" / "SAFETY_MODEL.md", """# Safety Model Verification
 
 - PASS: all registered SQL is a single `SELECT` or `WITH ... SELECT` statement.
 - PASS: DML, DDL, administration, execution, job execution, and sequence advancement are blocked.
-- PASS: dynamic identifiers originate only from catalog metadata and are bracket quoted.
+- PASS: dynamic identifiers are bracket quoted and checked against a run-local catalogue proof before user-data execution.
 - PASS: connection autocommit is disabled and every connection closes through rollback.
 - PASS: query timeouts and large-table thresholds are configured.
 """)
@@ -217,6 +262,8 @@ class SequentialRun(
         results: list[dict[str, Any]] = []
         for query in QUERIES:
             rows = self.fetch(query, prompt="03")
+            if query is IDENTITY_QUERY:
+                require_observed_database(self.database, rows)
             for row in rows:
                 if "server_name" in row:
                     row["server_name"] = "[SANITIZED]"
@@ -264,26 +311,9 @@ class SequentialRun(
         if not self.data.get("tables") or not self.data.get("columns"):
             raise RuntimeError("Core table/column metadata is unavailable")
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     def prompt16_safety_review(self) -> None:
         checks = {
-            "registered_sql_safe": all(_safe(query.sql) for query in QUERIES + METADATA_QUERIES + SECURITY_METADATA_QUERIES + PROGRAMMABLE_QUERIES + (SQL_AGENT_QUERY,)),
+            "registered_sql_safe": all(_safe(query.sql) for query in QUERIES + METADATA_QUERIES + SECURITY_METADATA_QUERIES + PROGRAMMABLE_QUERIES + SQL_AGENT_QUERIES),
             "masking_enabled": self.settings.profile_mask_sensitive_data,
             "timeout_positive": self.settings.query_timeout_seconds > 0,
             "large_table_threshold_positive": self.settings.profile_large_table_threshold > 0,
@@ -305,7 +335,8 @@ class SequentialRun(
         try:
             self.stage("02", "security", self.prompt02_safety)
             with connect(self.settings, self.database) as connection:
-                self.connection = connection; self.cursor = ReadOnlyCursor(connection.cursor())
+                self.connection = connection
+                self.cursor = open_read_only_cursor(connection)
                 self.stage("03", "connection", self.prompt03_connection)
                 self.stage("04", "metadata", self.prompt04_metadata)
                 if self.mode_policy.programmable_logic: self.stage("05", "programmable_objects", self.prompt05_programmable)

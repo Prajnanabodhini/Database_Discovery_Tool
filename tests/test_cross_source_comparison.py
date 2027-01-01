@@ -5,6 +5,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from coverage_test_support import produced_run
+
 from mssql_database_documenter.comparison import compare_rows, compare_run_paths, export_comparison, load_run
 from mssql_database_documenter.comparison.availability import SCHEMA_VERSION
 from mssql_database_documenter.comparison.engine import CATALOGUES
@@ -168,14 +170,14 @@ class CrossSourceComparisonTests(unittest.TestCase):
     def test_cross_source_presence_requires_positive_missing_side_coverage(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            complete_empty = write_column_run(base, "1", "SchoolA", "server|SchoolA", [])
-            observed = write_column_run(base, "2", "SchoolB", "server|SchoolB", [column()])
-            proved = compare_run_paths([load_run(complete_empty), load_run(observed)])["categories"]["columns"]["rows"][0]
+            complete_empty = produced_run(base, 1, "SchoolA")
+            observed = produced_run(base, 2, "SchoolB", views=(("Observed", "SELECT 1"),))
+            proved = compare_run_paths([load_run(complete_empty), load_run(observed)])["categories"]["views"]["rows"][0]
             self.assertEqual(proved["status"], "ONLY_IN_B")
             self.assertEqual(proved["pair_availability"]["A_TO_B"]["absence_status"], "PROVEN")
 
-            partial_empty = write_column_run(base, "3", "SchoolA", "server|SchoolA", [], complete=False)
-            unknown = compare_run_paths([load_run(partial_empty), load_run(observed)])["categories"]["columns"]["rows"][0]
+            partial_empty = produced_run(base, 3, "SchoolA", permission=(0, 1, 0))
+            unknown = compare_run_paths([load_run(partial_empty), load_run(observed)])["categories"]["views"]["rows"][0]
             self.assertEqual(unknown["status"], "PRESENT_ONLY_ON_B_OBSERVED")
             self.assertEqual(unknown["pair_availability"]["A_TO_B"]["absence_status"], "UNKNOWN")
 
@@ -215,7 +217,7 @@ class CrossSourceComparisonTests(unittest.TestCase):
             self.assertEqual(row["status"], "PAIR_SPECIFIC")
             self.assertEqual(row["intervals"], {"A_TO_B": "CHANGED", "B_TO_C": "CHANGED", "A_TO_C": "UNCHANGED"})
             self.assertEqual(row["timeline_events"], [])
-            self.assertEqual(result["pair_contexts"]["A_TO_B"]["intent"], "SAME_SOURCE_HISTORY")
+            self.assertEqual(result["pair_contexts"]["A_TO_B"]["intent"], "SAME_SOURCE_STRUCTURAL_UNORDERED")
             self.assertEqual(result["pair_contexts"]["B_TO_C"]["intent"], "CROSS_SOURCE_STRUCTURAL")
 
     def test_case_collisions_are_preserved_and_unresolved(self) -> None:

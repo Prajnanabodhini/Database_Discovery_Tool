@@ -13,7 +13,8 @@ PROGRAMMABLE_QUERIES: tuple[QuerySpec, ...] = (
                v.modify_date, v.is_ms_shipped, v.is_date_correlation_view,
                m.uses_ansi_nulls, m.uses_quoted_identifier, m.is_schema_bound,
                m.is_recompiled, m.null_on_null_input, m.execute_as_principal_id,
-               m.definition
+               m.definition,
+               (SELECT COUNT_BIG(*) FROM sys.columns AS probe WHERE probe.object_id = v.object_id) AS read_proof_column_count
         FROM sys.views AS v
         JOIN sys.schemas AS s ON s.schema_id = v.schema_id
         LEFT JOIN sys.sql_modules AS m ON m.object_id = v.object_id
@@ -116,7 +117,8 @@ PROGRAMMABLE_QUERIES: tuple[QuerySpec, ...] = (
                sed.referenced_minor_id AS target_column_id,
                tc.name AS target_column,
                sed.is_schema_bound_reference, sed.is_caller_dependent,
-               sed.is_ambiguous, sed.referenced_id
+               sed.is_ambiguous, sed.referenced_id,
+               sed.referenced_class_desc AS read_proof_target_class
         FROM sys.sql_expression_dependencies AS sed
         JOIN sys.objects AS so ON so.object_id = sed.referencing_id
         JOIN sys.schemas AS ss ON ss.schema_id = so.schema_id
@@ -128,19 +130,38 @@ PROGRAMMABLE_QUERIES: tuple[QuerySpec, ...] = (
 )
 
 
-SQL_AGENT_QUERY = QuerySpec(
-    "sql_agent_jobs", "programmable", """
-    SELECT CAST('[SANITIZED]' AS nvarchar(256)) AS server_name,
-           j.name AS job_name, j.enabled AS job_enabled, j.description,
-           js.step_id, js.step_name, js.subsystem, js.command AS command_text_internal,
-           CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(varbinary(max), js.command)), 2) AS command_sha256,
-           js.database_name, js.on_success_action, js.on_fail_action,
-           sch.name AS schedule_name, sch.enabled AS schedule_enabled,
-           sch.freq_type, sch.freq_interval, sch.active_start_date, sch.active_start_time
-    FROM msdb.dbo.sysjobs AS j
-    LEFT JOIN msdb.dbo.sysjobsteps AS js ON js.job_id = j.job_id
-    LEFT JOIN msdb.dbo.sysjobschedules AS jsch ON jsch.job_id = j.job_id
-    LEFT JOIN msdb.dbo.sysschedules AS sch ON sch.schedule_id = jsch.schedule_id
-    ORDER BY j.name, js.step_id
+SQL_AGENT_ROW_LIMIT = 1000
+SQL_AGENT_COMMAND_BYTE_LIMIT = 32768
+
+SQL_AGENT_IDENTITY_QUERY = QuerySpec(
+    "sql_agent_identity", "programmable", """
+    SELECT DB_NAME(),
+           CONVERT(varchar(64), HASHBYTES('SHA2_256', SUSER_SID()), 2),
+           CAST(SERVERPROPERTY('EngineEdition') AS int),
+           CAST(SERVERPROPERTY('ProductMajorVersion') AS int)
     """,
 )
+SQL_AGENT_ACCESS_QUERY = QuerySpec(
+    "sql_agent_access", "programmable", """
+    SELECT HAS_DBACCESS(N'msdb'),
+           HAS_PERMS_BY_NAME(N'msdb.dbo.sysjobs', N'OBJECT', N'SELECT'),
+           HAS_PERMS_BY_NAME(N'msdb.dbo.sysjobsteps', N'OBJECT', N'SELECT')
+    """,
+)
+SQL_AGENT_QUERY = QuerySpec(
+    "sql_agent_jobs", "programmable", f"""
+    SELECT TOP ({SQL_AGENT_ROW_LIMIT + 1})
+           CONVERT(char(36), j.job_id) AS job_id, j.enabled AS job_enabled,
+           js.step_id, js.subsystem,
+           CONVERT(varchar(64), HASHBYTES('SHA2_256', CONVERT(varbinary(max), js.command)), 2) AS command_sha256,
+           CASE WHEN ? = 1 AND js.subsystem = N'TSQL'
+                     AND DATALENGTH(js.command) <= {SQL_AGENT_COMMAND_BYTE_LIMIT}
+                THEN js.command END AS command_text_internal
+    FROM msdb.dbo.sysjobs AS j
+    JOIN msdb.dbo.sysjobsteps AS js ON js.job_id = j.job_id
+    WHERE CONVERT(varbinary(256), js.database_name) = CONVERT(varbinary(256), CONVERT(nvarchar(128), ?))
+    ORDER BY j.job_id, js.step_id
+    """,
+    columns=("job_id", "job_enabled", "step_id", "subsystem", "command_sha256", "command_text_internal"),
+)
+SQL_AGENT_QUERIES = (SQL_AGENT_IDENTITY_QUERY, SQL_AGENT_ACCESS_QUERY, SQL_AGENT_QUERY)

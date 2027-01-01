@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 from mssql_database_documenter.cli import main as cli_main
 from mssql_database_documenter.config import Settings
-from mssql_database_documenter.connection import ConnectionCleanupError, connect
+from mssql_database_documenter.connection import ConnectionCleanupError, ConnectionTransportError, connect
 from mssql_database_documenter.fullrun import DiscoveryCancelled, SequentialRun
 from mssql_database_documenter.inventory import run_inventory
 from mssql_database_documenter.redaction import redact_text
@@ -17,9 +17,10 @@ from mssql_database_documenter.redaction import redact_text
 
 class FaultConnection:
     def __init__(
-        self, *, timeout_error=None, rollback_error=None, close_error=None,
+        self, *, timeout_error=None, rollback_error=None, close_error=None, database="School",
     ) -> None:
         self.events = []
+        self.database = database
         self.timeout_error = timeout_error
         self.rollback_error = rollback_error
         self.close_error = close_error
@@ -54,8 +55,8 @@ class FaultConnection:
     def cursor(self):
         cursor = MagicMock()
         cursor.description = [("database_name",)]
-        cursor.fetchall.return_value = [("School",)]
-        cursor.fetchone.return_value = ("School",)
+        cursor.fetchall.return_value = [(self.database,)]
+        cursor.fetchone.return_value = (self.database,)
         return cursor
 
 
@@ -93,11 +94,13 @@ class ConnectionLifecycleTests(unittest.TestCase):
         driver.connect.side_effect = acquisition_error
 
         with patch.dict(sys.modules, {"pyodbc": driver}):
-            with self.assertRaises(OSError) as raised:
+            with self.assertRaises(ConnectionTransportError) as raised:
                 with connect(self.settings(), "School"):
-                    pass
+                    self.fail("body must not be entered")
 
-        self.assertIs(raised.exception, acquisition_error)
+        self.assertEqual(raised.exception.code, "MSSQL_CONNECTION_FAILED")
+        self.assertNotIn(str(acquisition_error), str(raised.exception))
+        self.assertIsNone(raised.exception.__context__)
         self.assertEqual(connection.events, [])
         driver.connect.assert_called_once()
 

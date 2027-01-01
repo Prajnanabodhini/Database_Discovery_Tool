@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Hashable, Iterable, TypeVar
 
 from .sensitivity import (
     SENSITIVE_CATEGORIES,
@@ -31,7 +31,19 @@ from .read_safety import (
 )
 
 
-def known_row_estimate(table_sizes: dict[str, dict[str, Any]], key: str) -> int | None:
+_SizeKey = TypeVar("_SizeKey", bound=Hashable)
+
+
+def read_size_estimates(rows: Iterable[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+    """Index estimates by exact names and withhold ambiguous identities."""
+    result = {}
+    for row in rows:
+        key = (str(row.get("schema_name") or ""), str(row.get("object_name") or ""))
+        result[key] = {} if key in result else row
+    return result
+
+
+def known_row_estimate(table_sizes: dict[_SizeKey, dict[str, Any]], key: _SizeKey) -> int | None:
     """Return a trustworthy non-negative catalog estimate, or fail closed."""
     row = table_sizes.get(key)
     if not row:
@@ -47,7 +59,7 @@ def known_row_estimate(table_sizes: dict[str, dict[str, Any]], key: str) -> int 
 
 
 def within_safety_threshold(
-    table_sizes: dict[str, dict[str, Any]], key: str, threshold: int,
+    table_sizes: dict[_SizeKey, dict[str, Any]], key: _SizeKey, threshold: int,
 ) -> bool:
     estimate = known_row_estimate(table_sizes, key)
     return estimate is not None and estimate <= threshold

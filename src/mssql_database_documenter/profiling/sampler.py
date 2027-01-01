@@ -343,6 +343,17 @@ def build_sample_plan(
     else:
         return SamplePlan(schema_name, object_name, normalized_type or "UNKNOWN", requested_rows, "NOT_APPLICABLE", "", False, "SKIPPED_UNSUPPORTED_OBJECT_TYPE")
 
+    proof = read_safety.proof
+    if proof and (
+        (proof.schema_name, proof.object_name) != (schema_name, object_name)
+        or proof.context.read_kind != "BOUNDED_SAMPLE"
+        or proof.context.projected_columns != tuple(projection_columns)
+        or proof.context.order_columns != order_columns
+    ):
+        return SamplePlan(
+            schema_name, object_name, normalized_type, requested_rows, "NOT_APPLICABLE", "",
+            False, "SKIPPED_UNSAFE_OR_UNPROVEN_DATA_DEPENDENCY", "SAMPLE_PROOF_PROJECTION_MISMATCH",
+        )
     order_sql = " ORDER BY " + ", ".join(quote_identifier(column) for column in order_columns) if order_columns else ""
     projection_sql = ", ".join(quote_identifier(column) for column in projection_columns)
     sql = (

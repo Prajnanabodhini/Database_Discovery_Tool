@@ -3,6 +3,14 @@
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING, Any
+
+from .programmable_queries import (
+    SQL_AGENT_ACCESS_QUERY, SQL_AGENT_IDENTITY_QUERY, SQL_AGENT_QUERIES, SQL_AGENT_QUERY, SQL_AGENT_ROW_LIMIT,
+)
+
+if TYPE_CHECKING:
+    from .config import Settings
 
 
 class UnsafeSqlError(ValueError):
@@ -26,11 +34,12 @@ _FORBIDDEN_PHRASES = (
 )
 
 
-def _strip_comments_and_literals(sql: str) -> str:
+def _strip_comments_and_literals(sql: str, *, mark_identifiers: bool = False) -> str:
     """Replace comments and quoted content while preserving token boundaries."""
     output: list[str] = []
     index = 0
     state = "normal"
+    block_depth = 0
     while index < len(sql):
         char = sql[index]
         following = sql[index + 1] if index + 1 < len(sql) else ""
@@ -42,6 +51,7 @@ def _strip_comments_and_literals(sql: str) -> str:
                 continue
             if char == "/" and following == "*":
                 state = "block_comment"
+                block_depth = 1
                 output.extend("  ")
                 index += 2
                 continue
@@ -52,12 +62,12 @@ def _strip_comments_and_literals(sql: str) -> str:
                 continue
             if char == '"':
                 state = "quoted_identifier"
-                output.append(" ")
+                output.append(" I " if mark_identifiers else " ")
                 index += 1
                 continue
             if char == "[":
                 state = "bracket_identifier"
-                output.append(" ")
+                output.append(" I " if mark_identifiers else " ")
                 index += 1
                 continue
             output.append(char)
@@ -72,8 +82,14 @@ def _strip_comments_and_literals(sql: str) -> str:
             index += 1
             continue
         if state == "block_comment":
-            if char == "*" and following == "/":
-                state = "normal"
+            if char == "/" and following == "*":
+                block_depth += 1
+                output.extend("  ")
+                index += 2
+            elif char == "*" and following == "/":
+                block_depth -= 1
+                if not block_depth:
+                    state = "normal"
                 output.extend("  ")
                 index += 2
             else:
@@ -138,6 +154,28 @@ def validate_read_only_sql(sql: str) -> str:
     return sql
 
 
+_MULTIDATABASE_NAME = re.compile(r"(?<![\w@$#])(?:[^\W\d]|[#@])[\w@$#]*\s*\.\s*(?:[\w@$#]+\s*)?\.")
+_SYSTEM_DATABASES = {"master", "model", "msdb", "tempdb", "resource", "mssqlsystemresource"}
+
+
+def validate_application_sql_scope(sql: str) -> str:
+    validate_read_only_sql(sql)
+    identifiers = _strip_comments_and_literals(sql, mark_identifiers=True)
+    if (
+        sql == SQL_AGENT_IDENTITY_QUERY.sql or _MULTIDATABASE_NAME.search(identifiers)
+        or re.search(r"\bHAS_DBACCESS\s*\(", identifiers, re.IGNORECASE)
+        or re.search(r"\bHAS_PERMS_BY_NAME\s*\((?!\s*DB_NAME\s*\(\s*\)\s*,)", identifiers, re.IGNORECASE)
+    ):
+        raise UnsafeSqlError("SQL target is outside the selected application database")
+    return sql
+
+
+def validate_registered_sql(sql: str) -> str:
+    if any(sql == query.sql for query in SQL_AGENT_QUERIES):
+        return validate_read_only_sql(sql)
+    return validate_application_sql_scope(sql)
+
+
 class ReadOnlyCursor:
     """Minimal cursor proxy that validates SQL at the final execution boundary."""
 
@@ -145,8 +183,60 @@ class ReadOnlyCursor:
         self._cursor = cursor
 
     def execute(self, sql: str, *parameters: object) -> object:
-        validate_read_only_sql(sql)
+        validate_application_sql_scope(sql)
         return self._cursor.execute(sql, *parameters)  # type: ignore[attr-defined]
+
+    def read_sql_agent(self, settings: Settings) -> tuple[str, list[dict[str, Any]]]:
+        """Verify one selected scope and read only the fixed Agent projection."""
+        if settings.discovery_mode == "metadata":
+            return "MODE_DISABLED", []
+        if not settings.discover_sql_agent_jobs:
+            return "DISABLED", []
+        if not settings.sql_agent_requested:
+            return "NOT_REQUESTED", []
+        approved = settings.sql_agent_approved_database
+        principal = settings.sql_agent_approved_principal_sha256
+        if (
+            not approved or approved.casefold() in _SYSTEM_DATABASES
+            or settings.selected_databases() != (approved,)
+            or not re.fullmatch(r"[0-9A-Fa-f]{64}", principal)
+        ):
+            return "SCOPE_UNAPPROVED", []
+
+        try:
+            self._cursor.execute(validate_read_only_sql(SQL_AGENT_IDENTITY_QUERY.sql))
+            identity = self.fetchone()
+            if not identity:
+                return "CAPABILITY_UNKNOWN", []
+            database, active_principal, edition, major = identity
+            if database != approved or not isinstance(active_principal, str) or active_principal.upper() != principal.upper():
+                return "IDENTITY_MISMATCH", []
+            if edition is None or major is None:
+                return "CAPABILITY_UNKNOWN", []
+            if edition not in (2, 3, 8) or major < 13:
+                return "SERVER_UNSUPPORTED", []
+
+            self._cursor.execute(validate_read_only_sql(SQL_AGENT_ACCESS_QUERY.sql))
+            permissions = self.fetchone()
+            if permissions and any(value == 0 for value in permissions):
+                return "ACCESS_DENIED", []
+            if permissions is None or tuple(permissions) != (1, 1, 1):
+                return "CAPABILITY_UNKNOWN", []
+
+            self._cursor.execute(
+                validate_read_only_sql(SQL_AGENT_QUERY.sql),
+                int(settings.sql_agent_approve_static_lineage), approved,
+            )
+            columns = tuple(item[0] for item in self.description)
+            if columns != SQL_AGENT_QUERY.columns:
+                return "METADATA_UNRECOGNIZED", []
+            rows = self.fetchmany(SQL_AGENT_ROW_LIMIT + 1)
+            if len(rows) > SQL_AGENT_ROW_LIMIT:
+                return "ROW_LIMIT_EXCEEDED", []
+            return "COLLECTED", [dict(zip(columns, row, strict=True)) for row in rows]
+        except Exception:
+            # Driver diagnostics can contain job labels or command fragments.
+            return "READ_FAILED", []
 
     def executemany(self, *_args: object, **_kwargs: object) -> object:
         raise UnsafeSqlError("executemany is not available in read-only mode")

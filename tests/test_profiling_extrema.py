@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock
 
+from read_safety_test_support import observe_fixture_catalogues
+
 from mssql_database_documenter.config import Settings
 from mssql_database_documenter.fullrun import SequentialRun
 from mssql_database_documenter.profiling.extrema import (
@@ -121,6 +123,7 @@ class ProfilingExtremaTests(unittest.TestCase):
             return [result]
 
         run.fetch_dynamic = MagicMock(side_effect=fetch)
+        observe_fixture_catalogues(run)
         run.prompt07_profile()
         return run, run.fetch_dynamic.call_args_list[0].args[0]
 
@@ -153,6 +156,7 @@ class ProfilingExtremaTests(unittest.TestCase):
         run.fetch_dynamic = MagicMock(side_effect=[[
             {"total_rows": 0, "non_null_count": 0, "distinct_count": 0, "minimum_value": None, "maximum_value": None, "zero_count": 0, "negative_count": 0, "average_numeric": None, "standard_deviation_numeric": None}
         ], []])
+        observe_fixture_catalogues(run)
         run.prompt07_profile()
         row = run.data["column_profile"][0]
         self.assertEqual(row["profile_status"], "PROFILED")
@@ -179,6 +183,7 @@ class ProfilingExtremaTests(unittest.TestCase):
             return [{"total_rows": 1, "non_null_count": 1, "distinct_count": 1, "minimum_value": None, "maximum_value": None}]
 
         run.fetch_dynamic = MagicMock(side_effect=fetch)
+        observe_fixture_catalogues(run)
         run.prompt07_profile()
         row = run.data["column_profile"][0]
         self.assertEqual(row["profile_status"], "PROFILED")
@@ -196,6 +201,7 @@ class ProfilingExtremaTests(unittest.TestCase):
             "table_sizes": [{"schema_name": "dbo", "object_name": "Fixture", "row_count": 1}], "extended_properties": [],
         }
         run.fetch_dynamic = MagicMock(side_effect=AssertionError("CLR column queried"))
+        observe_fixture_catalogues(run)
         run.prompt07_profile()
         row = run.data["column_profile"][0]
         self.assertEqual(row["profile_status"], "SKIPPED_FOR_SAFETY_OR_TYPE")
@@ -218,6 +224,7 @@ class ProfilingExtremaTests(unittest.TestCase):
         run.fetch_dynamic = MagicMock(side_effect=[[
             {"total_rows": 3, "non_null_count": 3, "distinct_count": 2, "minimum_value": "A", "maximum_value": bounded_value, "minimum_value_source_utf16_units": 1, "maximum_value_source_utf16_units": 5001, "empty_string_count": 0, "whitespace_string_count": 0, "minimum_length": 1, "maximum_length": 5001}
         ], [{"value": bounded_value, "value_source_utf16_units": 5001, "value_count": 2}, {"value": "A", "value_source_utf16_units": 1, "value_count": 1}]])
+        observe_fixture_catalogues(run)
         run.prompt07_profile()
         distribution_sql = run.fetch_dynamic.call_args_list[1].args[0]
         self.assertIn("SELECT TOP (3) CONVERT(nvarchar(4000), [Value]) AS value", distribution_sql)

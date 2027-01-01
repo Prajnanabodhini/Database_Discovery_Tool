@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
-import csv
 import json
+from contextlib import contextmanager
+import io
 from pathlib import Path
+from typing import BinaryIO
+
+from ..artifact_access import ArtifactTree
+from ..run_admission import snapshot_file
 import re
 from typing import Any
 
 import bleach
 import markdown
 
-from ..comparison.normalizers import raise_csv_field_limit
+from ..csv_contract import read_records
 
 
 ALLOWED_TAGS = set(bleach.sanitizer.ALLOWED_TAGS) | {
@@ -57,12 +62,23 @@ def _page(values: list[Any], page: int, per_page: int) -> tuple[list[Any], dict[
     return values[start:start + pagination["per_page"]], pagination
 
 
-def _csv(path: Path, *, page: int, per_page: int, search: str, sort: str, descending: bool) -> dict[str, Any]:
-    raise_csv_field_limit()
+@contextmanager
+def _text_stream(stream: BinaryIO, *, errors: str = "strict", newline: str | None = None):
+    stream.seek(0)
+    handle = io.TextIOWrapper(stream, encoding="utf-8-sig", errors=errors, newline=newline)
+    try:
+        yield handle
+    finally:
+        handle.detach()
+
+
+def _csv(stream: BinaryIO, size: int, *, page: int, per_page: int, search: str, sort: str, descending: bool) -> dict[str, Any]:
     page = max(1, page); per_page = min(200, max(1, per_page)); start = (page - 1) * per_page
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle); headers = list(reader.fieldnames or [])
-        sorting_allowed = path.stat().st_size <= MAX_FORMATTED_FILE_BYTES
+    with _text_stream(stream, newline="") as handle:
+        fields, records = read_records(handle)
+        headers = list(fields)
+        reader = (dict(zip(fields, record, strict=True)) for record in records)
+        sorting_allowed = size <= MAX_FORMATTED_FILE_BYTES
         if sort and sort in headers and sorting_allowed:
             rows = [row for row in reader if not search or any(search.casefold() in str(value).casefold() for value in row.values())]
             rows.sort(key=lambda row: str(row.get(sort, "")).casefold(), reverse=descending)
@@ -80,11 +96,11 @@ def _csv(path: Path, *, page: int, per_page: int, search: str, sort: str, descen
     return {"kind": "csv", "headers": headers, "rows": visible, "pagination": _pagination(page, per_page, total), "search": search, "sort": "" if notice else sort, "descending": descending, "notice": notice}
 
 
-def _text(path: Path, *, kind: str, page: int, per_page: int, search: str) -> dict[str, Any]:
+def _text(stream: BinaryIO, *, kind: str, page: int, per_page: int, search: str) -> dict[str, Any]:
     page = max(1, page); per_page = min(200, max(1, per_page)); start = (page - 1) * per_page
     visible = []
     total = 0
-    with path.open("r", encoding="utf-8-sig", errors="replace") as handle:
+    with _text_stream(stream, errors="replace") as handle:
         for line_number, value in enumerate(handle, 1):
             value = value.rstrip("\r\n")
             if search and search.casefold() not in value.casefold():
@@ -96,35 +112,44 @@ def _text(path: Path, *, kind: str, page: int, per_page: int, search: str) -> di
 
 
 def render_file(path: Path, *, page: int = 1, per_page: int = 50, search: str = "", sort: str = "", descending: bool = False) -> dict[str, Any]:
+    with snapshot_file(ArtifactTree(path.parent), path.name) as (stream, size):
+        return render_artifact(path, stream, size, page=page, per_page=per_page, search=search, sort=sort, descending=descending)
+
+
+def render_artifact(path: Path, stream: BinaryIO, size: int, *, page: int = 1, per_page: int = 50, search: str = "", sort: str = "", descending: bool = False) -> dict[str, Any]:
     suffix = path.suffix.casefold()
-    metadata = {"name": path.name, "size": path.stat().st_size, "suffix": suffix}
-    if suffix == ".csv": result = _csv(path, page=page, per_page=per_page, search=search, sort=sort, descending=descending)
+    metadata = {"name": path.name, "size": size, "suffix": suffix}
+    if suffix == ".csv": result = _csv(stream, size, page=page, per_page=per_page, search=search, sort=sort, descending=descending)
     elif "mermaid" in path.name.casefold():
-        result = _text(path, kind="mermaid", page=page, per_page=per_page, search=search)
+        result = _text(stream, kind="mermaid", page=page, per_page=per_page, search=search)
     elif suffix == ".md":
-        if path.stat().st_size > MAX_FORMATTED_FILE_BYTES:
-            return {**metadata, **_text(path, kind="text", page=page, per_page=per_page, search=search), "notice": "Large Markdown is shown as paginated source to keep rendering memory-bounded."}
-        source = path.read_text(encoding="utf-8-sig", errors="replace")
+        if size > MAX_FORMATTED_FILE_BYTES:
+            return {**metadata, **_text(stream, kind="text", page=page, per_page=per_page, search=search), "notice": "Large Markdown is shown as paginated source to keep rendering memory-bounded."}
+        with _text_stream(stream, errors="replace") as handle:
+            source = handle.read()
         if "```mermaid" in source.casefold():
-            result = _text(path, kind="mermaid", page=page, per_page=per_page, search=search)
+            result = _text(stream, kind="mermaid", page=page, per_page=per_page, search=search)
         else:
             rendered = markdown.markdown(source, extensions=("tables", "fenced_code", "sane_lists", "admonition"))
             result = {"kind": "markdown", "html": bleach.clean(rendered, tags=ALLOWED_TAGS, attributes=ALLOWED_ATTRIBUTES, protocols={"http", "https"})}
     elif suffix == ".json":
-        if path.stat().st_size > MAX_FORMATTED_FILE_BYTES:
-            return {**metadata, **_text(path, kind="text", page=page, per_page=per_page, search=search), "notice": "Large JSON is shown as paginated source to keep rendering memory-bounded."}
-        value = json.loads(path.read_text(encoding="utf-8-sig")); result = {"kind": "json", "json": value, "pretty": json.dumps(value, indent=2, ensure_ascii=False)}
-    elif suffix in {".sql", ".tsql"}: result = _text(path, kind="sql", page=page, per_page=per_page, search=search)
-    elif suffix in {".txt", ".log", ".sha256"} or path.name == "checksums.sha256": result = _text(path, kind="text", page=page, per_page=per_page, search=search)
+        if size > MAX_FORMATTED_FILE_BYTES:
+            return {**metadata, **_text(stream, kind="text", page=page, per_page=per_page, search=search), "notice": "Large JSON is shown as paginated source to keep rendering memory-bounded."}
+        with _text_stream(stream) as handle:
+            value = json.load(handle)
+        result = {"kind": "json", "json": value, "pretty": json.dumps(value, indent=2, ensure_ascii=False)}
+    elif suffix in {".sql", ".tsql"}: result = _text(stream, kind="sql", page=page, per_page=per_page, search=search)
+    elif suffix in {".txt", ".log", ".sha256"} or path.name == "checksums.sha256": result = _text(stream, kind="text", page=page, per_page=per_page, search=search)
     elif suffix == ".html":
-        if path.stat().st_size > MAX_FORMATTED_FILE_BYTES:
-            return {**metadata, **_text(path, kind="text", page=page, per_page=per_page, search=search), "notice": "Large HTML is shown as paginated source to keep rendering memory-bounded."}
-        source = path.read_text(encoding="utf-8-sig", errors="replace")
+        if size > MAX_FORMATTED_FILE_BYTES:
+            return {**metadata, **_text(stream, kind="text", page=page, per_page=per_page, search=search), "notice": "Large HTML is shown as paginated source to keep rendering memory-bounded."}
+        with _text_stream(stream, errors="replace") as handle:
+            source = handle.read()
         trusted = "21_HTML_Report" in path.parts or "comparisons" in path.parts
         if trusted:
             result = {"kind": "html", "trusted": True, "html": _trusted_report_html(source)}
         else:
-            result = _text(path, kind="text", page=page, per_page=per_page, search=search)
+            result = _text(stream, kind="text", page=page, per_page=per_page, search=search)
             result["trusted"] = False
     else: result = {"kind": "unsupported", "message": "Preview is unavailable; raw view and download retain the full source."}
     return {**metadata, **result}

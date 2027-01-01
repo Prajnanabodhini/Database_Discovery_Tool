@@ -187,6 +187,8 @@ class MetadataCompletenessTests(unittest.TestCase):
                 output_root=Path(directory) / "output",
             )
             connection = MagicMock()
+            connection.cursor.return_value.description = [("database_name",)]
+            connection.cursor.return_value.fetchall.return_value = [("SchoolERP",)]
 
             def fake_fetch(_cursor, query):
                 if query.name == "database_files":

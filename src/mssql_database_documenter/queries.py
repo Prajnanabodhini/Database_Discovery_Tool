@@ -38,7 +38,9 @@ QUERIES: tuple[QuerySpec, ...] = (
                         ))), 2)
                 END AS database_source_identity_sha256,
                 HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION') AS has_view_definition,
-                HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'SELECT') AS has_database_select
+                HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'SELECT') AS has_database_select,
+                CASE WHEN USER_ID() IS NULL OR DATABASE_PRINCIPAL_ID(N'dbo') IS NULL THEN NULL
+                     WHEN USER_ID() = DATABASE_PRINCIPAL_ID(N'dbo') THEN 1 ELSE 0 END AS is_database_owner_context
         """,
     ),
     QuerySpec(
@@ -105,6 +107,7 @@ METADATA_QUERIES: tuple[QuerySpec, ...] = (
             "create_date", "modify_date", "is_ms_shipped", "temporal_type_desc",
             "history_schema_name", "history_table_name", "is_memory_optimized",
             "durability_desc", "lob_data_space_id", "filestream_data_space_id",
+            "read_proof_column_count",
         ),
         sql="""
             SELECT
@@ -122,7 +125,8 @@ METADATA_QUERIES: tuple[QuerySpec, ...] = (
                 t.is_memory_optimized,
                 t.durability_desc,
                 t.lob_data_space_id,
-                t.filestream_data_space_id
+                t.filestream_data_space_id,
+                (SELECT COUNT_BIG(*) FROM sys.columns AS probe WHERE probe.object_id = t.object_id) AS read_proof_column_count
             FROM sys.tables AS t
             JOIN sys.schemas AS s ON s.schema_id = t.schema_id
             LEFT JOIN sys.tables AS ht ON ht.object_id = t.history_table_id

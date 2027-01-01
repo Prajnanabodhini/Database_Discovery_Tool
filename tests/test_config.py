@@ -5,15 +5,17 @@ import sys
 import tomllib
 import unittest
 
-from mssql_database_documenter import __version__
+from mssql_database_documenter import __product_version__, __version__
 from mssql_database_documenter.config import ConfigurationError, Settings
 
 
 class SettingsTests(unittest.TestCase):
+    # Keep the historical version-test node IDs for the acceptance trace.
     def test_package_project_installed_and_cli_versions_are_one_v313_identity(self) -> None:
         root = Path(__file__).parents[1]
         project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(__version__, "0.3.3")
+        self.assertEqual(__product_version__, "v3.1.4")
+        self.assertEqual(__version__, "0.3.4")
         self.assertEqual(project["project"]["version"], __version__)
         self.assertEqual(importlib.metadata.version("mssql-database-documenter"), __version__)
         for command in (
@@ -25,26 +27,33 @@ class SettingsTests(unittest.TestCase):
                     command, cwd=root, capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(completed.returncode, 0, completed.stderr)
-                self.assertIn("0.3.3", completed.stdout)
+                self.assertEqual(completed.stdout.split()[-1], "0.3.4")
 
     def test_v313_docs_are_current_and_v312_freeze_facts_remain_historical(self) -> None:
         root = Path(__file__).parents[1]
         for relative in ("README.md", "OPERATOR_RUN_GUIDE.md"):
             with self.subTest(path=relative):
                 text = (root / relative).read_text(encoding="utf-8")
-                self.assertIn("Current v3.1.3 remediation candidate status", text)
+                self.assertIn("Current v3.1.4 remediation candidate status", text)
+                self.assertIn("HOLD", text)
+                self.assertIn("2027 (IST)", text)
+                self.assertIn("V3_1_3_AUDIT_EVIDENCE.md", text)
+                self.assertIn("owner-approved", text)
+                self.assertIn("historical-label", text)
                 self.assertIn("MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE", text)
                 self.assertIn("historical", text.casefold())
-                self.assertIn("`0.3.3`", text)
+                self.assertIn("`0.3.4`", text)
                 self.assertIn("full-readonly", text.casefold())
                 self.assertIn("excluded", text.casefold())
         authority = (root / "Prompts" / "README.md").read_text(encoding="utf-8")
-        self.assertIn("SchoolERP_MSSQL_Documenter_v3_1_3_Remediation_Prompt_Pack", authority)
+        self.assertIn("SchoolERP_MSSQL_Documenter_v3_1_4_Remediation_Prompt_Pack/00_START_HERE.md", authority)
         self.assertIn("ACTIVE / SEQUENTIAL EXECUTION IN PROGRESS", authority)
+        self.assertIn("SchoolERP_MSSQL_Documenter_v3_1_3_Remediation_Prompt_Pack` | EXECUTED / HISTORICAL", authority)
+        self.assertIn("acceptance-ledger.json", (root / "README.md").read_text(encoding="utf-8"))
         self.assertIn("SchoolERP_MSSQL_Documenter_v3_1_2_Remediation_Prompt_Pack", authority)
         self.assertIn("EXECUTED / HISTORICAL", authority)
         for relative in ("RUNTIME_OUTPUT_CONTRACT.md", "SAFETY_MODEL.md"):
-            self.assertIn("`0.3.3`", (root / relative).read_text(encoding="utf-8"))
+            self.assertIn("`0.3.4`", (root / relative).read_text(encoding="utf-8"))
 
     def test_v313_operator_contract_documents_safety_and_compatibility_boundaries(self) -> None:
         root = Path(__file__).parents[1]
@@ -57,7 +66,7 @@ class SettingsTests(unittest.TestCase):
             )
         )
         for required in (
-            "ApplicationIntent=ReadOnly", "typed-profile-v1", "publication contract `3`",
+            "ApplicationIntent=ReadOnly", "typed-profile-v2", "publication contract `5`",
             "comparison-evidence-availability-v2", "comparison-source-identity-v1",
             "sql-definition-exact-v1", "PRESENT_ONLY", "human review",
             "not a release", "never rewritten", "Full Read-Only live execution is excluded",
@@ -69,14 +78,15 @@ class SettingsTests(unittest.TestCase):
         example = Path(__file__).parents[1] / ".env.example"
         source = example.read_text(encoding="utf-8")
         settings = Settings.from_environment(env={}, dotenv_path=example)
-        self.assertEqual(settings.server, "localhost")
+        self.assertEqual(settings.server, "sql.example.invalid")
         self.assertEqual(settings.databases, ("DatabaseName",))
         self.assertEqual(settings.profile_sample_rows, 100)
         self.assertEqual(settings.profile_exact_row_count_threshold, 100_000)
         self.assertEqual(settings.web_host, "127.0.0.1")
         self.assertEqual(settings.max_concurrent_discovery_jobs, 1)
         self.assertEqual(settings.git_export_sample_policy, "exclude")
-        self.assertEqual(settings.git_export_profile_value_policy, "mask_unknown_text")
+        self.assertEqual(settings.git_export_profile_value_policy, "aggregate_only")
+        self.assertIsNone(settings.git_export_value_review_file)
         self.assertTrue(settings.sample_tables)
         self.assertTrue(settings.sample_views)
         self.assertTrue(settings.sample_large_tables)
@@ -198,8 +208,15 @@ class SettingsTests(unittest.TestCase):
         aggregate = Settings.from_environment(
             env={"GIT_EXPORT_PROFILE_VALUE_POLICY": "AGGREGATE_ONLY"}, dotenv_path=None,
         )
-        self.assertEqual(default.git_export_profile_value_policy, "mask_unknown_text")
+        self.assertEqual(default.git_export_profile_value_policy, "aggregate_only")
         self.assertEqual(aggregate.git_export_profile_value_policy, "aggregate_only")
+        reviewed = Settings.from_environment(
+            env={"GIT_EXPORT_PROFILE_VALUE_POLICY": "MASK_UNKNOWN_TEXT", "GIT_EXPORT_VALUE_REVIEW_FILE": "private/review.json"},
+            dotenv_path=None,
+        )
+        self.assertEqual(reviewed.git_export_profile_value_policy, "mask_unknown_text")
+        self.assertEqual(reviewed.git_export_value_review_file, Path("private/review.json"))
+        self.assertNotIn("git_export_value_review_file", reviewed.sanitized())
         with self.assertRaises(ConfigurationError):
             Settings.from_environment(
                 env={"GIT_EXPORT_PROFILE_VALUE_POLICY": "raw"}, dotenv_path=None,

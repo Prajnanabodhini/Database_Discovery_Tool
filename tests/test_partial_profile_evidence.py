@@ -172,7 +172,7 @@ class PartialProfileEvidenceTests(unittest.TestCase):
                 "A_TO_B": "CHANGED_PARTIAL", "B_TO_C": "CHANGED_PARTIAL",
                 "A_TO_C": "UNCHANGED_PARTIAL",
             })
-            self.assertEqual(row["status"], "NOT_COMPARABLE")
+            self.assertEqual(row["status"], "PAIR_SPECIFIC")
             self.assertEqual(row["timeline_events"], [])
             self.assertEqual(row["field_comparisons"]["A_TO_B"]["null_percent"]["status"], "CHANGED")
             self.assertEqual(row["field_comparisons"]["A_TO_B"]["minimum_value"]["status"], "NOT_COMPARABLE")
@@ -206,7 +206,8 @@ class PartialProfileEvidenceTests(unittest.TestCase):
             base = Path(directory)
             empty = write_run(base, "1", [])
             empty_decision = load_run(empty).evidence_availability("column_profiles")
-            self.assertEqual(empty_decision.state, "AVAILABLE_COMPLETE")
+            self.assertEqual(empty_decision.state, "AVAILABLE_PARTIAL")
+            self.assertFalse(empty_decision.absence_supported)
             self.assertEqual(empty_decision.identity_coverage["state"], "COMPLETE_EMPTY")
 
             missing = write_run(base, "2", [], persist=False)

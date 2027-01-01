@@ -13,22 +13,30 @@ from pathlib import Path
 import re
 import secrets
 import shutil
-import tempfile
-from typing import Iterable, Mapping
+import stat
+from typing import Callable, Iterable, Mapping
 
+from .artifact_access import ArtifactAccessError, ArtifactTree, contained_parts, reject_json_constant, unique_json_object
+from .run_admission import FrozenTree, private_workspace, publish_directory, snapshot_tree, verify_run_inventory
 from .evidence_safety import audit_run_evidence
 from .inventory import safe_path_component
 from .path_safety import (
     UnsafeDestinationError,
-    ensure_contained_directory,
     is_reparse_point,
     new_contained_path,
 )
+from .profiling.extrema import TEXT_TYPES
 from .profiling.sensitivity import SENSITIVE_CATEGORIES, classify_sensitivity, mask_value
+from .csv_contract import CSV_REPRESENTATION, CsvContractError, needs_encoding, read_records, read_table, write_table
+from .publication_review import (
+    PROFILE_VALUE_FIELDS, REVIEW_VERSION, PublicationReview, PublicationReviewError,
+    exact_identity, has_exact_text_proof, load_publication_review,
+)
 from .publication_contract import (
+    is_publication_derivative,
     PUBLICATION_CONTRACT_VERSION, PUBLICATION_CSV_COLUMNS, is_sample_payload,
-    normalized_path, project_csv, render_publication_readme,
-    render_structure_summary, safe_csv_cell, TYPED_PROFILE_VALUE_CONTRACT_VERSION,
+    normalized_path, project_csv, publication_classification_marker, render_publication_readme,
+    render_structure_summary, TYPED_PROFILE_VALUE_CONTRACT_VERSION,
     TYPED_PROFILE_PROVENANCE_VERSION, TYPED_PROFILE_VALUE_SPECS,
 )
 from .redaction import redact_text
@@ -42,41 +50,24 @@ SOURCE_TEXT_SUFFIXES = frozenset({".csv", ".html", ".json", ".md", ".mmd", ".sha
 FORBIDDEN_TRANSIENT_PARTS = frozenset({"__pycache__", ".pytest_cache", "cache", "logs", "temp", "tmp"})
 VALID_SAMPLE_POLICIES = frozenset({"exclude", "masked_only"})
 VALID_PROFILE_VALUE_POLICIES = frozenset({"mask_unknown_text", "aggregate_only"})
-PROFILE_VALUE_FILES = {
-    "column_profile.csv": ("minimum_value", "maximum_value"),
-    "low_cardinality_values.csv": ("value",),
-}
 BINARY_PROFILE_TYPES = frozenset({"binary", "image", "rowversion", "timestamp", "varbinary"})
 VALID_SAMPLE_CATEGORIES = frozenset({*SENSITIVE_CATEGORIES, "Unknown", "Non-sensitive"})
 MASK_TOKEN_LIKE = re.compile(r"^\[(?:MASKED|PUBMASK):[0-9a-f]{16}\]$|^\[(?:REDACTED|BINARY_REDACTED)\]$")
 EMPTY_MODE_PLACEHOLDER_FIELDS = ("status", "explanation")
-FORMULA_LEADING_CONTROLS = " \t\r\n\v\f\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0b\x0c\x0e\x0f"
-
-
-def _contained(root: Path, candidate: Path) -> bool:
-    try:
-        candidate.resolve().relative_to(root.resolve())
-        return True
-    except ValueError:
-        return False
 
 
 def _reject_existing_destination_reparse(root: Path) -> None:
-    if not root.exists():
+    tree = ArtifactTree(root)
+    try:
+        tree.metadata()
+    except FileNotFoundError:
         return
-    pending = [root]
+    pending = [""]
     while pending:
-        directory = pending.pop()
-        if is_reparse_point(directory):
-            raise GitExportError("Git export destination contains a link or reparse point")
-        try:
-            children = tuple(directory.iterdir())
-        except OSError as exc:
-            raise GitExportError("Git export destination cannot be safely inspected") from exc
-        for child in children:
-            if is_reparse_point(child):
-                raise GitExportError("Git export destination contains a link or reparse point")
-            if child.is_dir():
+        relative = pending.pop()
+        for name in tree.names(relative):
+            child = f"{relative}/{name}" if relative else name
+            if stat.S_ISDIR(tree.metadata(child).st_mode):
                 pending.append(child)
 
 
@@ -84,36 +75,37 @@ def _is_empty_mode_placeholder(path: Path) -> bool:
     """Recognize only the exact header-only placeholder emitted for skipped stages."""
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
-            return tuple(reader.fieldnames or ()) == EMPTY_MODE_PLACEHOLDER_FIELDS and next(reader, None) is None
-    except (OSError, csv.Error, UnicodeError):
+            fields, rows = read_records(handle)
+            return fields == EMPTY_MODE_PLACEHOLDER_FIELDS and next(rows, None) is None
+    except (CsvContractError, OSError, csv.Error, UnicodeError):
         return False
 
 
 def _sample_publication_rules(run_root: Path) -> dict[tuple[str, str], dict[str, str]]:
     rules: dict[tuple[str, str], dict[str, str]] = {}
-    for catalogue in (
-        run_root / "05_Columns" / "COLUMN_CATALOGUE.csv",
-        run_root / "13_Data_Profiling" / "COLUMN_PROFILE.csv",
+    identities: dict[tuple[str, str], tuple[str, str, str]] = {}
+    for catalogue, field in (
+        (run_root / "05_Columns" / "COLUMN_CATALOGUE.csv", "data_type"),
+        (run_root / "13_Data_Profiling" / "COLUMN_PROFILE.csv", "data_type"),
+        (run_root / "14_Samples" / "MASKING_REPORT.csv", "category"),
     ):
         if not catalogue.is_file():
             continue
-        with catalogue.open("r", encoding="utf-8-sig", newline="") as handle:
-            for row in csv.DictReader(handle):
-                filename = f"{safe_path_component(str(row.get('schema_name') or ''))}__{safe_path_component(str(row.get('object_name') or ''))}.csv".casefold()
-                key = (filename, str(row.get("column_name") or "").casefold())
-                rules.setdefault(key, {})["data_type"] = str(row.get("data_type") or "").casefold()
-    report = run_root / "14_Samples" / "MASKING_REPORT.csv"
-    if not report.is_file():
-        return rules
-    with report.open("r", encoding="utf-8-sig", newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    for row in rows:
-        key = (
-            f"{safe_path_component(str(row.get('schema_name') or ''))}__{safe_path_component(str(row.get('object_name') or ''))}.csv".casefold(),
-            str(row.get("column_name") or "").casefold(),
-        )
-        rules.setdefault(key, {})["category"] = str(row.get("category") or "")
+        _, rows = _strict_csv_rows(catalogue)
+        for row in rows:
+            schema, obj, column = (row.get(name, "") for name in ("schema_name", "object_name", "column_name"))
+            if not all((schema, obj, column)):
+                raise GitExportError("Sample publication identity is incomplete")
+            filename = f"{safe_path_component(schema)}__{safe_path_component(obj)}.csv"
+            key = (filename.casefold(), column.casefold())
+            identity = (schema, obj, column)
+            if identities.setdefault(key, identity) != identity:
+                raise GitExportError("Sample publication identity is ambiguous")
+            record = rules.setdefault(key, {})
+            value = row.get(field, "")
+            value = value.casefold() if field == "data_type" else value
+            if record.setdefault(field, value) != value:
+                raise GitExportError("Sample publication rules conflict")
     return rules
 
 
@@ -127,20 +119,12 @@ def _profile_identity(row: dict[str, str]) -> tuple[str, str, str]:
 
 def _strict_csv_rows(path: Path) -> tuple[tuple[str, ...], list[dict[str, str]]]:
     try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle, strict=True)
-            fields = tuple(reader.fieldnames or ())
-            if (
-                not fields or any(not field for field in fields)
-                or len({field.casefold() for field in fields}) != len(fields)
-            ):
-                raise GitExportError(f"Source CSV has invalid or duplicate headers: {path.name}")
-            rows = list(reader)
-    except (OSError, UnicodeError, csv.Error) as exc:
+        fields, rows = read_table(path)
+        if not fields:
+            raise ValueError("Source CSV is missing its header")
+        return fields, rows
+    except (OSError, UnicodeError, csv.Error, ValueError) as exc:
         raise GitExportError(f"Source CSV is unreadable or malformed: {path.name}") from exc
-    if any(None in row or any(row.get(field) is None for field in fields) for row in rows):
-        raise GitExportError(f"Source CSV has a row-width mismatch: {path.name}")
-    return fields, rows
 
 
 def _unique_identity_rows(path: Path) -> dict[tuple[str, str, str], dict[str, str]]:
@@ -200,6 +184,8 @@ def _profile_publication_evidence(run_root: Path) -> dict[tuple[str, str, str], 
         classification = classifications.get(identity)
         if column is None or classification is None:
             raise GitExportError("Profile identity is absent from an authoritative source catalogue")
+        if exact_identity(column) != exact_identity(profile) or exact_identity(classification) != exact_identity(profile):
+            raise GitExportError("Profile identity spelling conflicts with authoritative evidence")
         declared = str(column.get("data_type") or "").strip().casefold()
         profile_declared = str(profile.get("data_type") or "").strip().casefold()
         base_type = str(column.get("system_data_type") or declared).strip().casefold()
@@ -214,6 +200,8 @@ def _profile_publication_evidence(run_root: Path) -> dict[tuple[str, str, str], 
         spec = TYPED_PROFILE_VALUE_SPECS.get(base_type)
         typed_provenance_valid = bool(spec) and (
             str(profile.get("profile_status") or "") == "PROFILED"
+            and str(column.get("system_data_type") or "").strip().casefold() == base_type
+            and str(classification.get("data_type") or "").strip().casefold() == declared
             and str(profile.get("extrema_semantics") or "")
             == str(spec.get("semantics", "NATIVE_SQL_ORDER"))
             and str(profile.get("extrema_semantics_version") or "")
@@ -230,6 +218,7 @@ def _profile_publication_evidence(run_root: Path) -> dict[tuple[str, str, str], 
             precision = scale = -1
         evidence[identity] = {
             "declared_type": declared,
+            "identity": exact_identity(profile),
             "base_type": base_type,
             "precision": precision,
             "scale": scale,
@@ -248,7 +237,10 @@ def _profile_publication_evidence(run_root: Path) -> dict[tuple[str, str, str], 
     )
     for identity, row in low_rows:
         proof = evidence.get(identity)
-        if proof is None or str(row.get("sensitivity_category") or proof["category"]) != proof["category"]:
+        if (
+            proof is None or exact_identity(row) != proof["identity"]
+            or str(row.get("sensitivity_category") or proof["category"]) != proof["category"]
+        ):
             raise GitExportError("Distribution identity or classification conflicts with profile evidence")
     return evidence
 
@@ -257,30 +249,28 @@ _CANONICAL_INTEGER = re.compile(r"0|-?[1-9][0-9]*")
 _CANONICAL_DECIMAL = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 
 
-def _decode_typed_cell(value: object) -> str:
-    text = "" if value is None else str(value)
-    if text.startswith("'"):
-        candidate = text[1:].lstrip(FORMULA_LEADING_CONTROLS)
-        if candidate.startswith(("=", "+", "-", "@")):
-            return text[1:]
-    return text
-
-
 def _fraction_digits(text: str) -> int:
     return len(text.rsplit(".", 1)[1]) if "." in text else 0
 
 
-def _typed_value_is_admissible(value: object, proof: Mapping[str, object]) -> bool:
+def _typed_value_is_admissible(
+    value: str, proof: Mapping[str, object], row: Mapping[str, str], field: str,
+) -> bool:
     if not proof.get("typed_provenance_valid"):
         return False
-    if proof.get("extrema_status") == "NO_NON_NULL_VALUES":
+    if proof.get("extrema_status") != "AVAILABLE":
         return False
-    text = _decode_typed_cell(value)
+    marker = "value_truncated" if field == "value" else "extrema_truncated"
+    if row.get(marker, "").casefold() != "false":
+        return False
+    text = value
     base_type = str(proof.get("base_type") or "")
     spec = TYPED_PROFILE_VALUE_SPECS.get(base_type)
-    if spec is None or not text or len(text) > 128:
+    if spec is None or not text:
         return False
     family = str(spec["family"])
+    if family != "text" and len(text) > 128:
+        return False
     try:
         if family == "bit":
             return text in {"0", "1"}
@@ -308,6 +298,8 @@ def _typed_value_is_admissible(value: object, proof: Mapping[str, object]) -> bo
             if not math.isfinite(number) or repr(number) != text:
                 return False
             return abs(number) <= (3.4028235e38 if family == "real" else 1.7976931348623157e308)
+        if family == "text":
+            return has_exact_text_proof(text, row, field)
         if family == "date":
             return date.fromisoformat(text).isoformat() == text
         if family == "time":
@@ -351,13 +343,14 @@ def _sanitize_profile_values(
     policy: str,
     salt: str,
     evidence: dict[tuple[str, str, str], dict[str, object]],
+    review: PublicationReview | None = None,
 ) -> tuple[int, int, dict[str, dict[str, int]]]:
     """Apply the stricter publication policy to staged profile CSVs only."""
     masked = 0
     omitted = 0
     per_artifact: dict[str, dict[str, int]] = {}
     profile_root = staged_root / "13_Data_Profiling"
-    for filename, value_fields in PROFILE_VALUE_FILES.items():
+    for filename, value_fields in PROFILE_VALUE_FIELDS.items():
         path = profile_root / filename.upper()
         if not path.is_file():
             path = next(
@@ -368,10 +361,8 @@ def _sanitize_profile_values(
             continue
         file_masked = 0
         file_omitted = 0
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
-            fieldnames = tuple(reader.fieldnames or ())
-            rows = list(reader)
+        file_retained = 0
+        fieldnames, rows = _strict_csv_rows(path)
         for row in rows:
             identity = _profile_identity(row)
             proof = evidence.get(identity, {})
@@ -387,15 +378,14 @@ def _sanitize_profile_values(
                     file_omitted += 1
                     continue
                 reviewed_non_sensitive = bool(proof.get("reviewed_override_valid"))
-                if not reviewed_non_sensitive:
-                    detected = classify_sensitivity(
-                        str(row.get("column_name") or ""),
-                        schema=str(row.get("schema_name") or ""),
-                        table=str(row.get("object_name") or ""),
-                        values=(value,),
-                    )
-                    if category not in SENSITIVE_CATEGORIES and detected.category in SENSITIVE_CATEGORIES:
-                        category = detected.category
+                detected = classify_sensitivity(
+                    str(row.get("column_name") or ""),
+                    schema=str(row.get("schema_name") or ""),
+                    table=str(row.get("object_name") or ""),
+                    values=(value,) if not reviewed_non_sensitive or data_type in TEXT_TYPES else (),
+                )
+                if category not in SENSITIVE_CATEGORIES and detected.category in SENSITIVE_CATEGORIES:
+                    category = detected.category
                 if category == "Credential":
                     row[field] = "[REDACTED]"
                     masked += 1
@@ -408,24 +398,22 @@ def _sanitize_profile_values(
                     row[field] = "[BINARY_REDACTED]"
                     masked += 1
                     file_masked += 1
-                elif _typed_value_is_admissible(value, proof):
-                    row[field] = _decode_typed_cell(value)
                 elif (
-                    reviewed_non_sensitive and proof
-                    and data_type not in TYPED_PROFILE_VALUE_SPECS
+                    reviewed_non_sensitive and review is not None and review.allows(row, field)
+                    and not MASK_TOKEN_LIKE.fullmatch(value)
+                    and not needs_encoding(value)
+                    and _typed_value_is_admissible(value, proof, row, field)
                 ):
-                    continue
+                    file_retained += 1
                 else:
                     row[field] = str(mask_value(value, category="Potentially Sensitive", salt=salt))
                     masked += 1
                     file_masked += 1
-        with path.open("w", encoding="utf-8-sig", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows({field: safe_csv_cell(row.get(field, "")) for field in fieldnames} for row in rows)
+        write_table(path, fieldnames, rows)
         per_artifact[path.relative_to(staged_root).as_posix()] = {
             "profile_values_masked": file_masked,
             "profile_values_omitted": file_omitted,
+            "profile_values_retained": file_retained,
         }
     return masked, omitted, per_artifact
 
@@ -440,21 +428,7 @@ def _sanitize_sample(
     rules: dict[tuple[str, str], dict[str, str]],
 ) -> dict[str, int]:
     """Transform every nonempty sample cell under the publication-only contract."""
-    try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle, strict=True)
-            fieldnames = tuple(reader.fieldnames or ())
-            if (
-                not fieldnames or any(not field for field in fieldnames)
-                or len({field.casefold() for field in fieldnames}) != len(fieldnames)
-            ):
-                raise GitExportError(f"Sample payload has invalid or duplicate headers: {path.name}")
-            rows = list(reader)
-    except (OSError, csv.Error, UnicodeError) as exc:
-        raise GitExportError(f"Sample payload is malformed: {path.name}") from exc
-    for row in rows:
-        if None in row or any(row.get(field) is None for field in fieldnames):
-            raise GitExportError(f"Sample payload row width does not match its header: {path.name}")
+    fieldnames, rows = _strict_csv_rows(path)
     stats = {
         "files": 1, "cells_seen": 0, "blank_cells_preserved": 0,
         "nonempty_cells_transformed": 0, "cells_pseudonymized": 0,
@@ -462,39 +436,38 @@ def _sanitize_sample(
         "missing_or_invalid_classification_cells": 0,
         "unexpected_column_cells": 0, "already_masked_cells_rewrapped": 0,
     }
-    with path.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            sanitized: dict[str, str] = {}
-            for column in fieldnames:
-                value = row.get(column, "")
-                stats["cells_seen"] += 1
-                if value in (None, ""):
-                    sanitized[column] = ""
-                    stats["blank_cells_preserved"] += 1
-                    continue
-                rule = rules.get((path.name.casefold(), column.casefold()))
-                if rule is None:
-                    rule = {}
-                    stats["unexpected_column_cells"] += 1
-                category = str(rule.get("category") or "")
-                data_type = str(rule.get("data_type") or "").casefold()
-                if category not in VALID_SAMPLE_CATEGORIES:
-                    stats["missing_or_invalid_classification_cells"] += 1
-                if MASK_TOKEN_LIKE.fullmatch(str(value)):
-                    stats["already_masked_cells_rewrapped"] += 1
-                if category == "Credential":
-                    sanitized[column] = "[REDACTED]"
-                    stats["credential_cells_redacted"] += 1
-                elif data_type in BINARY_PROFILE_TYPES:
-                    sanitized[column] = "[BINARY_REDACTED]"
-                    stats["binary_cells_redacted"] += 1
-                else:
-                    sanitized[column] = _publication_pseudonym(value, key=key)
-                    stats["cells_pseudonymized"] += 1
-                stats["nonempty_cells_transformed"] += 1
-            writer.writerow(sanitized)
+    transformed = []
+    for row in rows:
+        sanitized: dict[str, str] = {}
+        for column in fieldnames:
+            value = row.get(column, "")
+            stats["cells_seen"] += 1
+            if value in (None, ""):
+                sanitized[column] = ""
+                stats["blank_cells_preserved"] += 1
+                continue
+            rule = rules.get((path.name.casefold(), column.casefold()))
+            if rule is None:
+                rule = {}
+                stats["unexpected_column_cells"] += 1
+            category = str(rule.get("category") or "")
+            data_type = str(rule.get("data_type") or "").casefold()
+            if category not in VALID_SAMPLE_CATEGORIES:
+                stats["missing_or_invalid_classification_cells"] += 1
+            if MASK_TOKEN_LIKE.fullmatch(str(value)):
+                stats["already_masked_cells_rewrapped"] += 1
+            if category == "Credential":
+                sanitized[column] = "[REDACTED]"
+                stats["credential_cells_redacted"] += 1
+            elif data_type in BINARY_PROFILE_TYPES:
+                sanitized[column] = "[BINARY_REDACTED]"
+                stats["binary_cells_redacted"] += 1
+            else:
+                sanitized[column] = _publication_pseudonym(value, key=key)
+                stats["cells_pseudonymized"] += 1
+            stats["nonempty_cells_transformed"] += 1
+        transformed.append(sanitized)
+    write_table(path, fieldnames, transformed)
     return stats
 
 
@@ -509,21 +482,13 @@ def _sanitize_classification_evidence(staged_root: Path) -> None:
     for path, field in targets:
         if not path.is_file():
             continue
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
-            fieldnames = tuple(reader.fieldnames or ())
-            rows = list(reader)
+        fieldnames, rows = _strict_csv_rows(path)
         if field not in fieldnames:
             continue
         for row in rows:
             evidence = str(row.get(field) or "")
-            row[field] = "OVERRIDE:REVIEWED_NON_SENSITIVE" if evidence.upper().startswith("OVERRIDE:") else (
-                "CLASSIFICATION_SIGNAL_PRESENT" if evidence else ""
-            )
-        with path.open("w", encoding="utf-8-sig", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(rows)
+            row[field] = publication_classification_marker(evidence)
+        write_table(path, fieldnames, rows)
 
 
 def _tree_hash(root: Path) -> str:
@@ -613,6 +578,7 @@ def _refresh_manifest_and_checksums(
     profile_value_policy: str,
     profile_values_masked: int,
     profile_values_omitted: int,
+    profile_values_retained: int,
     source_file_count: int,
     source_checksum_record_count: int,
     source_manifest_sha256: str,
@@ -627,6 +593,7 @@ def _refresh_manifest_and_checksums(
 
     policy_record = {
         "publication_contract_version": PUBLICATION_CONTRACT_VERSION,
+        "csv_representation": CSV_REPRESENTATION,
         "typed_profile_value_contract_version": TYPED_PROFILE_VALUE_CONTRACT_VERSION,
         "typed_profile_provenance_version": TYPED_PROFILE_PROVENANCE_VERSION,
         "sample_policy": policy,
@@ -644,6 +611,8 @@ def _refresh_manifest_and_checksums(
         "profile_value_policy": profile_value_policy,
         "profile_values_masked": profile_values_masked,
         "profile_values_omitted": profile_values_omitted,
+        "profile_values_retained": profile_values_retained,
+        "publication_review_version": REVIEW_VERSION,
         "profile_value_fields_withheld": profile_value_policy == "aggregate_only",
         "withheld_profile_fields": (
             [
@@ -717,7 +686,7 @@ def _refresh_manifest_and_checksums(
         render_publication_readme(policy_record), encoding="utf-8",
     )
     (handoff_root / "STRUCTURE_SUMMARY.md").write_text(
-        render_structure_summary(staged_root), encoding="utf-8",
+        render_structure_summary(staged_root, policy_record), encoding="utf-8",
     )
 
     manifest_path = metadata_root / "manifest.json"
@@ -725,6 +694,7 @@ def _refresh_manifest_and_checksums(
         "database": database,
         "run_id": run_id,
         "publication_contract_version": PUBLICATION_CONTRACT_VERSION,
+        "csv_representation": CSV_REPRESENTATION,
         "typed_profile_value_contract_version": TYPED_PROFILE_VALUE_CONTRACT_VERSION,
         "typed_profile_provenance_version": TYPED_PROFILE_PROVENANCE_VERSION,
         "source_manifest_sha256": source_manifest_sha256,
@@ -735,6 +705,7 @@ def _refresh_manifest_and_checksums(
         "lifecycle": source_lifecycle,
         "source_lifecycle": source_lifecycle,
         "publication_status": "COMPLETED",
+        "publication_review_version": REVIEW_VERSION,
         "git_export": policy_record,
     }
     checksum_path = metadata_root / "checksums.sha256"
@@ -762,10 +733,33 @@ def create_git_export(
     git_export_root: Path,
     sensitive_values: Iterable[str] = (),
     sample_policy: str = "exclude",
-    profile_value_policy: str = "mask_unknown_text",
+    profile_value_policy: str = "aggregate_only",
+    value_review_file: Path | None = None,
+    cancel_requested: Callable[[], bool] | None = None,
 ) -> Path:
-    """Build and audit an isolated export; publish it only after every gate passes."""
-    run_root = run_root.resolve()
+    """Build and audit a derivative using an independently captured source."""
+    try:
+        if not contained_parts(output_root, run_root):
+            raise ArtifactAccessError("Select a manifested run below the output root")
+        with snapshot_tree(run_root) as source:
+            return _create_git_export(
+                source, git_export_root=git_export_root, sensitive_values=sensitive_values,
+                sample_policy=sample_policy, profile_value_policy=profile_value_policy,
+                value_review_file=value_review_file, output_root=output_root,
+                cancel_requested=cancel_requested,
+            )
+    except (ArtifactAccessError, PublicationReviewError) as exc:
+        raise GitExportError(str(exc)) from None
+
+
+def _create_git_export(
+    frozen: FrozenTree, *, git_export_root: Path, sensitive_values: Iterable[str],
+    sample_policy: str, profile_value_policy: str, cancel_requested: Callable[[], bool] | None,
+    output_root: Path, value_review_file: Path | None,
+) -> Path:
+    run_root = frozen.root
+    if cancel_requested is not None and cancel_requested():
+        raise GitExportError("Artifact operation was cancelled")
     sample_policy = sample_policy.strip().casefold()
     if sample_policy not in VALID_SAMPLE_POLICIES:
         raise GitExportError("Git export sample policy must be exclude or masked_only; raw is never allowed")
@@ -774,18 +768,21 @@ def create_git_export(
         raise GitExportError(
             "Git export profile-value policy must be mask_unknown_text or aggregate_only; raw is never allowed"
         )
-    if not _contained(output_root, run_root) or not run_root.is_dir():
-        raise GitExportError("Selected run is outside the configured output root")
     _reject_existing_destination_reparse(git_export_root)
     manifest_path = run_root / "00_Run_Metadata" / "manifest.json"
     if not manifest_path.is_file():
         raise GitExportError("Selected directory is not a real manifested run")
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeError, ValueError, TypeError) as exc:
+        manifest = json.loads(
+            manifest_path.read_text(encoding="utf-8-sig"),
+            object_pairs_hook=unique_json_object, parse_constant=reject_json_constant,
+        )
+    except (OSError, UnicodeError, ValueError, TypeError, RecursionError) as exc:
         raise GitExportError("Selected run manifest is unreadable or invalid") from exc
     if not isinstance(manifest, dict):
         raise GitExportError("Selected run manifest is not a JSON object")
+    if is_publication_derivative(manifest):
+        raise GitExportError("A publication derivative is not a canonical source run")
     source_lifecycle = manifest.get("lifecycle")
     if not isinstance(source_lifecycle, dict):
         raise GitExportError(
@@ -806,6 +803,11 @@ def create_git_export(
     for field in ("terminal_state", "operation_status", "discovery_completeness"):
         if field in manifest and str(manifest[field]) != str(source_lifecycle.get(field)):
             raise GitExportError("Selected run manifest and lifecycle evidence conflict")
+    verify_run_inventory(frozen, require_proof=True)
+    review = (
+        load_publication_review(value_review_file, run_root, output_root=output_root, git_export_root=git_export_root)
+        if value_review_file is not None and profile_value_policy == "mask_unknown_text" else None
+    )
     database = safe_path_component(str(manifest.get("database") or run_root.parent.name))
     run_id = safe_path_component(str(manifest.get("run_id") or run_root.name.removeprefix("run_")))
     forbidden = {".env", ".env.local", "credentials.json"}
@@ -837,7 +839,7 @@ def create_git_export(
         source_checksum_record_count,
     ) = _validated_source_inventory(run_root, manifest, source_files)
 
-    sample_rules = _sample_publication_rules(run_root)
+    sample_rules = _sample_publication_rules(run_root) if sample_policy == "masked_only" else {}
     publication_key = secrets.token_bytes(32)
     profile_evidence = _profile_publication_evidence(run_root)
     sample_omitted: list[str] = []
@@ -853,8 +855,8 @@ def create_git_export(
         "missing_or_invalid_classification_cells": 0,
         "unexpected_column_cells": 0, "already_masked_cells_rewrapped": 0,
     }
-    with tempfile.TemporaryDirectory(prefix="mssql_git_export_") as directory:
-        staged_root = Path(directory) / "run"
+    with private_workspace("mssql-git-export-") as directory:
+        staged_root = directory / "run"
         for source, relative in source_files:
             relative_text = relative.as_posix()
             contract_key = normalized_path(relative)
@@ -897,7 +899,7 @@ def create_git_export(
                 continue
             destination = staged_root / relative
             try:
-                row_count, selected_fields, dropped_fields = project_csv(source, destination, columns)
+                row_count, selected_fields, dropped_fields = project_csv(source, destination, columns, spreadsheet=False)
             except (OSError, ValueError, csv.Error) as exc:
                 raise GitExportError(f"Contracted publication CSV is invalid: {relative_text}") from exc
             field_omissions.extend({
@@ -919,8 +921,12 @@ def create_git_export(
             staged_root,
             policy=profile_value_policy,
             salt=f"git-export-profile:{database}:{run_id}",
-            evidence=profile_evidence,
+            evidence=profile_evidence, review=review,
         )
+        for relative in published:
+            path = staged_root / relative
+            fields, rows = _strict_csv_rows(path)
+            write_table(path, fields, rows, spreadsheet=True, strict_rows=True)
         transformations_by_path = {
             str(item["path"]).casefold(): item for item in artifact_transformations
         }
@@ -944,6 +950,9 @@ def create_git_export(
             profile_value_policy=profile_value_policy,
             profile_values_masked=profile_values_masked,
             profile_values_omitted=profile_values_omitted,
+            profile_values_retained=sum(
+                counts["profile_values_retained"] for counts in profile_transformations.values()
+            ),
             source_file_count=source_file_count,
             source_checksum_record_count=source_checksum_record_count,
             source_manifest_sha256=source_manifest_sha256,
@@ -955,35 +964,24 @@ def create_git_export(
             staged_root,
             sensitive_values=needles,
             require_git_export_policy=True,
+            publication_source=frozen, publication_review=review,
+            expected_publication_policies=(sample_policy, profile_value_policy),
         )
         if not audit.passed:
             raise GitExportError(f"Staged export failed the independent evidence safety audit ({len(audit.violations)} violation(s))")
-        try:
-            target = new_contained_path(
-                git_export_root,
-                ("MSSQL", database, f"run_{run_id}"),
-            )
-            # A directory created below tempfile.mkdtemp can retain its
-            # restrictive Windows ACL after rename, making an otherwise valid
-            # export unreadable to the next process.  Create the unique partial
-            # as a normal sibling so it inherits the destination ACL, then keep
-            # the same fail-closed copy-and-rename publication boundary.
-            partial_leaf = f".{target.name}.partial-{secrets.token_hex(8)}"
-            partial_target = new_contained_path(
-                git_export_root,
-                ("MSSQL", database, partial_leaf),
-            )
-            partial_target.mkdir(exist_ok=False)
+        def verify_before_publish() -> None:
             try:
-                shutil.copytree(staged_root, partial_target, dirs_exist_ok=True)
-                partial_target.replace(target)
-            finally:
-                shutil.rmtree(partial_target, ignore_errors=True)
-            ensure_contained_directory(
-                git_export_root,
-                ("MSSQL", database, f"run_{run_id}"),
-                create=False,
-            )
+                frozen.verify_unchanged()
+            except ArtifactAccessError as exc:
+                raise GitExportError("Source run changed while the publication staging copy was built") from exc
+            if review is not None:
+                review.verify_unchanged()
+            if cancel_requested is not None and cancel_requested():
+                raise GitExportError("Artifact operation was cancelled")
+
+        try:
+            target = new_contained_path(git_export_root, ("MSSQL", database, f"run_{run_id}"))
+            publish_directory(staged_root, target, before_publish=verify_before_publish)
         except UnsafeDestinationError as exc:
             raise GitExportError(str(exc)) from exc
     return target

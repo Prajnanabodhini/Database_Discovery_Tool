@@ -4,21 +4,32 @@ A generic, strictly read-only SQL Server discovery and documentation engine with
 
 The v3 interface preserves the v2 discovery engine and evidence contract. It adds presentation and orchestration; it does not add arbitrary SQL, shell execution, stored-program execution, or database mutation.
 
-## Current v3.1.3 remediation candidate status
+## Current v3.1.4 remediation candidate status
 
-The authorized product target is v3.1.3, package version `0.3.3`. This identifies
-the current source candidate; it is not a release, freeze, merge, tag, deployment,
-database-operation, or evidence-publication approval. Prompts 11-17 still own the
-fresh complete offline suite, exact-SHA Windows CI, separately authorized DB1/DB2
-validation, approved private offline smoke, and independent final freeze decision.
+**1 January 2027 (IST) · v3.1.4 / Python package `0.3.4` · Release on HOLD**
 
-The earlier v3.1.2 fine-comb and its 113 PASS results are historical evidence only.
-Its recorded verdict, **MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE**, remains
-unchanged in `V3_1_2_REMEDIATION_REPORT.md`; the v3.1.3 audit reopened five risks and
-does not imply that a historical exposure occurred. Historical prompt packs, reports,
-run manifests, checksums, `output/`, and `git_export/` evidence are not migrated or
-relabelled. Runtime evidence remains private unless a separate reviewed publication
-is explicitly authorized.
+The version identifies the source candidate. Prompts 00–14 have been accepted.
+Prompt 15 covers version and documentation verification. The single record for
+the exact candidate, evidence, and decisions is the local
+`%LOCALAPPDATA%\SchoolERP\Remediation\v3.1.4\acceptance-ledger.json`, with
+`V3_1_4_REMEDIATION_REPORT.md` in the same directory. The
+[active prompt pack](Prompts/README.md) defines the ordered checkpoints.
+
+Release requires independent offline review, Windows CI for the exact candidate,
+a separately authorized Daybreak review, separately authorized DB1 and DB2 read-only
+checks, authorized private comparison and export/regeneration, and an independent
+final audit and owner decision. Full-readonly live execution is excluded from this
+cycle. Git publication, merge, tag, release, deployment, and evidence sharing
+each require explicit authorization.
+
+The 30 December 2026 v3.1.3 freeze was owner-approved with reader and historical-label
+exceptions. Its dispositions and evidence fingerprints are preserved in the
+[v3.1.3 audit evidence](V3_1_3_AUDIT_EVIDENCE.md) and
+[historical remediation report](V3_1_3_REMEDIATION_REPORT.md). The earlier
+**MSSQL DOCUMENTATION TOOL v3.1.2 - READY TO FREEZE** verdict and 113 PASS
+results remain in the [v3.1.2 report](V3_1_2_REMEDIATION_REPORT.md).
+These historical decisions apply to their recorded candidates. Old run versions,
+manifests, and policy schemes stay as recorded. Keep runtime evidence private.
 
 ## Install
 
@@ -30,16 +41,36 @@ py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[test]"
 ```
 
-The editable project installation is required for both `main.py` and the documented
-`python -m mssql_database_documenter` commands. It installs the runtime dependencies
-and test runner declared in `pyproject.toml`.
+Install the project in the intended virtual environment for the runtime dependencies
+and the `mssql-documenter` and `python -m mssql_database_documenter` commands.
+The `test` extra installs pytest. Reinstall after updating a candidate so the
+installation metadata reports the current package version.
 
-Copy `.env.example` to `.env`, configure only explicitly approved databases, and keep `.env` local. The Web UI itself can launch without a live database connection.
+For a new installation, copy `.env.example` to `.env` and configure only explicitly
+approved databases. Keep it local. For an existing installation, follow the
+[configuration migration steps](OPERATOR_RUN_GUIDE.md#update-an-existing-operator-installation).
+The dashboard can start without a database connection.
+
+## Verify the local installation
+
+Print the candidate version and command help without loading configuration or
+opening a database connection.
+
+```powershell
+.\.venv\Scripts\python.exe main.py --version
+.\.venv\Scripts\python.exe main.py --help
+.\.venv\Scripts\python.exe -m mssql_database_documenter --version
+.\.venv\Scripts\python.exe -m mssql_database_documenter --help
+.\.venv\Scripts\mssql-documenter.exe --version
+```
+
+The commands report Python package version `0.3.4`. Web Help shows product
+v3.1.4 and package `0.3.4`.
 
 For the first live validation, configure exactly one database and follow the ordered
 [Operator Run Guide](OPERATOR_RUN_GUIDE.md): Dry Run, Test Connection, Metadata and
-review, Metadata + Logic and review, Safe Profile and review, then explicit Git export.
-Add multiple databases only after this sequence succeeds.
+review, Metadata + Logic and review, then Safe Profile and review. Obtain the
+separate approval for each live gate and for any later export.
 
 ## Launch the local dashboard
 
@@ -55,12 +86,14 @@ Equivalent commands:
 .\.venv\Scripts\python.exe main.py web --no-browser
 ```
 
-The server rejects non-loopback `WEB_HOST` values. The default address is `http://127.0.0.1:8765/`.
-Never expose the dashboard to a network interface without a separate security review.
+Start from an interactive console. The launcher opens a unique localhost address and displays its sign-in\ncode only in that console. With `--no-browser`, open the address shown there. Enter the code on the sign-in\npage and use **Sign out** when finished. The default bind is `127.0.0.1:8765`.
+The dashboard accepts only loopback bind settings. Read the
+[session and recovery guidance](OPERATOR_RUN_GUIDE.md#first-time-setup) before use.
 
 ## Safe console commands
 
-These commands start a new live read-only discovery and generate that run's normal reports:
+Test Connection is a live probe. The discovery commands create new runs and
+reports. Each live action requires approval for its configured target.
 
 ```powershell
 .\.venv\Scripts\python.exe main.py test-connection
@@ -96,12 +129,12 @@ The modes are cumulative but materially distinct:
   relationship limits plus optional exact counts. Non-overridable hard ceilings still
   apply, and this mode requires an approved execution window.
 
-For the v3.1.3 remediation validation sequence, `full-readonly` live execution is
+For the v3.1.4 remediation validation sequence, `full-readonly` live execution is
 excluded. After offline candidate and exact-SHA CI gates, each configured target is
 authorized separately: DB1 metadata, metadata+logic, then a separately authorized
 safe-profile; DB2 follows only after DB1 review. Approved snapshots are compared
-offline. Export/regeneration remains explicit and private, followed by the final CI
-and freeze gates. Product support for `full-readonly` does not authorize its use.
+offline. Export/regeneration remains explicit and private, followed by the independent final audit
+and freeze gate. Product support for `full-readonly` does not authorize its use.
 
 Every physical data read requires a complete, exact root and projection proof through
 local dependency evidence. Missing roots, unresolved or ambiguous columns, incomplete
@@ -185,16 +218,12 @@ rejects unsafe evidence.
   versioned Markdown/HTML presentation under `output/report_regenerations/`. It
   reads canonical artifacts only, makes no MSSQL connection, verifies source hashes
   before and after, and never overwrites the source or an earlier regeneration.
-- Comparison results stay in memory unless **Compare and export** is selected.
+- Comparison results stay in the current browser session's bounded memory cache unless
+  **Compare and export** is selected. Sign-out or replacement clears that cache.
 - A Git export is created only through the explicit Git-export action. It is built in isolated staging from positively contracted structural CSV fields, policy-transformed profile/sample evidence, and regenerated publication summaries; unsupported local derivatives are omitted with recorded reasons.
 - Local output is canonical working evidence and can retain policy-approved profile extrema or distribution labels. It is not automatically safe to publish.
-- Git export applies the separate `GIT_EXPORT_PROFILE_VALUE_POLICY`. The secure default, `mask_unknown_text`, pseudonymizes unknown textual profile values and redacts binary values in the staged copy; `aggregate_only` withholds extrema and distribution labels while retaining counts and aggregate metrics. A `raw` profile-value policy is not supported.
-- Publication contract `3` and `typed-profile-v1` admit a retained typed value only
-  when its authoritative identity, classification, SQL/base type, native semantics,
-  serializer, status, range/precision and source provenance agree. The exporter verifies
-  the complete lifecycle-v1 source, exact manifest inventory and non-circular checksum
-  inventory before staging; the independent verifier reparses the staged bytes. Missing,
-  legacy, stale, malformed, conflicting or ambiguous proof is withheld or rejected.
+- Git export defaults to aggregate_only. It withholds extrema and distribution labels while keeping aggregate metrics. The existing mask_unknown_text setting now masks unapproved values of every type.
+- Publication contract `5` and `typed-profile-v2` require both native evidence and a separate owner-reviewed authorization for each exact value field. Both source inventories and the staged bytes are verified. See the operator guide for the private review format.
 - `GIT_EXPORT_SAMPLE_POLICY=exclude` omits sample payloads. `masked_only` transforms every nonempty cell under a publication-only contract: credentials and binary cells are redacted, all other cells receive an ephemeral export-scoped `[PUBMASK:…]` pseudonym, and blank/null cells remain blank. Local `Non-sensitive`, `Unknown`, missing, invalid, or already-masked classifications never authorize a raw published cell. The ephemeral secret is not persisted, and tokens do not promise anonymity or stable linkage across exports.
 - Local Markdown/HTML/object documentation, SQL definitions, free-text metadata, errors, comparison output, and offline regenerated reports are not automatically Git safe and are not copied merely because of their extension. Unknown or legacy representations are omitted or rejected fail-closed.
 - Git-export masking is a conservative publication boundary, not proof of absolute de-identification. Schema/object names, aggregates, and deterministic pseudonyms can still disclose information. Review the policy, omissions, verifier result, and checksums, and require human approval before public sharing.
@@ -233,7 +262,7 @@ structurally; directly observed compatible fields can be useful, but chronology,
 migration causality and business equivalence are not inferred. A one-side observation
 is `PRESENT_ONLY...OBSERVED` unless the other side has positive compatible coverage;
 only then can a source-relative `ONLY_IN` or supported historical absence be claimed.
-Legacy v3.1.2/missing/unknown contracts remain readable conservatively and are never
+Earlier runs and missing or unknown evidence contracts are read conservatively and are never
 upgraded or rewritten in place.
 
 JSON and CSV are the canonical machine-readable comparison outputs. Exported HTML is a
@@ -242,11 +271,16 @@ summaries, category rows, A/B/C evidence, interval statuses, timeline events, nu
 deltas, and definition diffs. It contains no script dependency and remains useful after
 the safe browser renderer removes styling.
 
-Comparison never executes discovered definitions or infers causality.
+Comparison never executes discovered definitions or infers causality. The
+[operator guide](OPERATOR_RUN_GUIDE.md#comparison-workload-and-private-results)
+records the limits and rejection behavior. For spreadsheets, use the guarded
+CSV download or a current export and leave encoded cells intact. Private canonical
+CSV preserves logical text. [CSV formats and recovery](RUNTIME_OUTPUT_CONTRACT.md#csv-evidence-and-spreadsheet-presentation).
 
 Production dashboard comparisons run in a disposable offline subprocess. Private
 run paths are supplied over stdin, the worker performs no discovery or database
-connection, and its temporary transfer file is removed before the request returns.
+connection, and the private transfer workspace must be removed before a result can be
+returned or exported. Failed cleanup retains the applicable reason code.
 Complete profile row/field evidence is retained once in category-level JSON evidence;
 each comparison row carries only its compact availability projection and its own field
 decisions. CSV records the category evidence count and SHA-256 instead of repeating the
@@ -281,7 +315,7 @@ The underlying developer command remains available when detailed pytest output i
 needed:
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m pytest -q
+.\.venv\Scripts\python.exe -B -m pytest -q -m "not live"
 ```
 
 The suite exercises the v2 fail-closed SQL controls and the v3 launcher, lazy lifecycle, Web security, containment, renderers, registry, job lock/cancellation, Git export, and two/three-run comparison.

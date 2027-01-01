@@ -1,0 +1,323 @@
+{
+  "schema_version": 1,
+  "findings": [
+    {
+      "id": "DB-01",
+      "owner_prompt": "04",
+      "evidence_kind": "DAYBREAK_STATIC",
+      "audited_source": "src/mssql_database_documenter/web/file_browser.py::FileBrowser",
+      "baseline_expectation": "The historical browser validated a resolved pathname separately from subsequent opens. Source review cannot establish that the same opened file was held.",
+      "implementation": [
+        "src/mssql_database_documenter/artifact_access.py",
+        "src/mssql_database_documenter/web/file_browser.py",
+        "src/mssql_database_documenter/web/routes.py"
+      ],
+      "negative_tests": [
+        "tests/test_guarded_artifacts.py::test_mocked_file_identity_change_is_denied_before_bytes_are_returned",
+        "tests/test_guarded_artifacts.py::test_guarded_read_rejects_redirected_directory"
+      ],
+      "positive_tests": [
+        "tests/test_guarded_artifacts.py::test_windows_guarded_file_handle_keeps_its_object_until_close",
+        "tests/test_v314_targeted_boundaries.py::test_http_response_modes_keep_artifact_authority_and_release_handles"
+      ],
+      "runtime_boundary": "Actual Windows file handle and reparse controls plus deterministic identity mismatch and in-process HTTP client."
+    },
+    {
+      "id": "DB-02",
+      "owner_prompt": "03",
+      "evidence_kind": "DAYBREAK_STATIC",
+      "audited_source": "src/mssql_database_documenter/web/app.py::create_app",
+      "baseline_expectation": "The historical application registered local host and CSRF protection without a launch-provisioned operator gate.",
+      "implementation": [
+        "src/mssql_database_documenter/web/app.py",
+        "src/mssql_database_documenter/web/operator.py",
+        "src/mssql_database_documenter/web/security.py"
+      ],
+      "negative_tests": [
+        "tests/test_operator_auth.py::test_route_inventory_enforces_default_denial_before_private_work",
+        "tests/test_operator_auth.py::test_inflight_private_response_is_withheld_after_session_replacement"
+      ],
+      "positive_tests": [
+        "tests/test_operator_auth.py::test_launcher_console_only_code_loopback_and_unique_host",
+        "tests/test_operator_auth.py::test_production_operator_smoke_scopes_real_comparison_to_its_session"
+      ],
+      "runtime_boundary": "The actual route inventory, local launch and operator session lifecycle under a test client and console/server doubles."
+    },
+    {
+      "id": "DB-03",
+      "owner_prompt": "04",
+      "evidence_kind": "DAYBREAK_STATIC",
+      "audited_source": "src/mssql_database_documenter/comparison/loaders.py::load_run",
+      "baseline_expectation": "The historical run loader consumed path-based controls without verified immutable admission of all descendants.",
+      "implementation": [
+        "src/mssql_database_documenter/artifact_access.py",
+        "src/mssql_database_documenter/run_admission.py",
+        "src/mssql_database_documenter/comparison/loaders.py",
+        "src/mssql_database_documenter/report_regeneration.py",
+        "src/mssql_database_documenter/git_export.py"
+      ],
+      "negative_tests": [
+        "tests/test_guarded_artifacts.py::test_invalid_current_run_blocked_before_comparison_worker",
+        "tests/test_guarded_artifacts.py::test_run_control_and_descendant_redirects_do_not_reach_consumers"
+      ],
+      "positive_tests": [
+        "tests/test_v314_contract_integration.py::test_production_like_discovery_browse_worker_and_reviewed_handoff"
+      ],
+      "runtime_boundary": "Contained synthetic run trees with Windows junctions, verified hashes and actual consumers."
+    },
+    {
+      "id": "DB-04",
+      "owner_prompt": "05",
+      "evidence_kind": "DAYBREAK_STATIC",
+      "audited_source": "src/mssql_database_documenter/programmable_queries.py::SQL_AGENT_QUERY",
+      "baseline_expectation": "The historical catalogue selected raw internal command text and job labels. The old analysis contract could persist job metadata and a sanitized command body.",
+      "implementation": [
+        "src/mssql_database_documenter/programmable_queries.py",
+        "src/mssql_database_documenter/lineage/agent.py",
+        "src/mssql_database_documenter/lineage/stages.py",
+        "src/mssql_database_documenter/agent_evidence.py"
+      ],
+      "negative_tests": [
+        "tests/test_v314_targeted_boundaries.py::test_agent_opaque_steps_keep_structural_evidence_without_targets",
+        "tests/test_agent_lineage.py::test_legacy_agent_content_stays_private_in_web_comparison_regeneration_and_handoff"
+      ],
+      "positive_tests": [
+        "tests/test_agent_lineage.py::test_static_pipeline_projects_only_local_catalogued_names_and_structural_data",
+        "tests/test_agent_lineage.py::test_current_method_retains_safe_evidence_through_stage_and_consumers"
+      ],
+      "runtime_boundary": "The synthetic structural projection and independent consumer redaction. No external command or Agent action."
+    },
+    {
+      "id": "DB-05",
+      "owner_prompt": "06",
+      "evidence_kind": "DAYBREAK_STATIC",
+      "audited_source": "src/mssql_database_documenter/connection.py::build_connection_string",
+      "baseline_expectation": "The historical connection string accepted configuration values that could turn off encryption or bypass certificate verification.",
+      "implementation": [
+        "src/mssql_database_documenter/connection.py",
+        "src/mssql_database_documenter/config.py",
+        "src/mssql_database_documenter/inventory.py",
+        "src/mssql_database_documenter/fullrun.py"
+      ],
+      "negative_tests": [
+        "tests/test_authenticated_transport.py::test_no_endpoint_has_an_insecure_exception",
+        "tests/test_v314_contract_integration.py::test_launcher_tls_failure_and_scope_rejection_before_driver"
+      ],
+      "positive_tests": [
+        "tests/test_authenticated_transport.py::test_driver_receives_approved_flags_and_existing_authentication",
+        "tests/test_authenticated_transport.py::test_cli_and_dashboard_test_connection_share_secure_driver_boundary"
+      ],
+      "runtime_boundary": "Mock driver only. The candidate requires actual server trust verification in the separately authorized live gate."
+    },
+    {
+      "id": "DB-06",
+      "owner_prompt": "08",
+      "evidence_kind": "DAYBREAK_STATIC",
+      "audited_source": "src/mssql_database_documenter/reporting/stages.py::ReportingStagesMixin",
+      "baseline_expectation": "Historical CSV and artifact paths lacked a shared reversible spreadsheet-safe header and cell contract across every derivative.",
+      "implementation": [
+        "src/mssql_database_documenter/csv_contract.py",
+        "src/mssql_database_documenter/git_export.py",
+        "src/mssql_database_documenter/evidence_safety.py",
+        "src/mssql_database_documenter/web/routes.py"
+      ],
+      "negative_tests": [
+        "tests/test_spreadsheet_csv_contract.py::test_independent_publication_audit_rejects_malformed_spreadsheet_after_rehash"
+      ],
+      "positive_tests": [
+        "tests/test_spreadsheet_csv_contract.py::test_runtime_csv_round_trip_with_exact_logical_headers_and_values",
+        "tests/test_spreadsheet_csv_contract.py::test_actual_git_policy_matrix_has_safe_dynamic_headers_and_cells"
+      ],
+      "runtime_boundary": "Formula-shaped inert strings are compared as bytes and decoded values, with all four publication policy combinations."
+    },
+    {
+      "id": "DB-07",
+      "owner_prompt": "05",
+      "evidence_kind": "DAYBREAK_STATIC",
+      "audited_source": "src/mssql_database_documenter/programmable_queries.py::SQL_AGENT_QUERY",
+      "baseline_expectation": "The historical optional system catalogue lacked the current independent owner, principal and selected-database admission contract.",
+      "implementation": [
+        "src/mssql_database_documenter/safety.py",
+        "src/mssql_database_documenter/lineage/stages.py",
+        "src/mssql_database_documenter/cli.py",
+        "src/mssql_database_documenter/web/api.py"
+      ],
+      "negative_tests": [
+        "tests/test_agent_lineage.py::test_agent_without_exact_local_scope_makes_zero_driver_calls",
+        "tests/test_agent_lineage.py::test_capability_and_principal_fail_closed_before_catalogue"
+      ],
+      "positive_tests": [
+        "tests/test_agent_lineage.py::test_only_fixed_catalogue_executes_with_exact_scope_and_lineage_parameter"
+      ],
+      "runtime_boundary": "Fixed synthetic catalogue call signatures on a mock driver only."
+    },
+    {
+      "id": "DB-08",
+      "owner_prompt": "12",
+      "evidence_kind": "DAYBREAK_STATIC",
+      "audited_source": "src/mssql_database_documenter/comparison/isolated.py::compare_run_paths_isolated",
+      "baseline_expectation": "The historical worker captured stdout and stderr and decoded a transfer without the verified finite work and session cache ceilings.",
+      "implementation": [
+        "src/mssql_database_documenter/comparison/budgets.py",
+        "src/mssql_database_documenter/comparison/isolated.py",
+        "src/mssql_database_documenter/comparison/exporters.py",
+        "src/mssql_database_documenter/comparison/process_limits.py",
+        "src/mssql_database_documenter/run_admission.py",
+        "src/mssql_database_documenter/web/compare_api.py",
+        "src/mssql_database_documenter/web/comparison_cache.py"
+      ],
+      "negative_tests": [
+        "tests/test_comparison_budgets.py::test_faulty_worker_is_cleaned_and_never_publishes",
+        "tests/test_comparison_budgets.py::test_windows_job_enforces_worker_memory_before_work",
+        "tests/test_comparison_budgets.py::test_worker_deadline_and_cancellation_terminate_and_cleanup",
+        "tests/test_comparison_budgets.py::test_workspace_removal_failure_is_bounded_and_blocks_publication",
+        "tests/test_comparison_budgets.py::test_dashboard_reports_secondary_workspace_cleanup_failure",
+        "tests/test_comparison_budgets.py::test_source_change_during_workspace_cleanup_blocks_export",
+        "tests/test_comparison_budgets.py::test_web_export_staging_cleanup_denial_prevents_commit",
+        "tests/test_comparison_budgets.py::test_legacy_comparison_staging_failure_preserves_previous_export"
+      ],
+      "positive_tests": [
+        "tests/test_comparison_budgets.py::test_web_export_deadline_respects_commit_boundary",
+        "tests/test_comparison_budgets.py::test_web_export_session_replacement_keeps_committed_effect_private",
+        "tests/test_comparison_budgets.py::test_legacy_comparison_committed_export_survives_backup_cleanup_denial",
+        "tests/test_comparison_budgets.py::test_current_direct_isolated_and_export_reconcile",
+        "tests/test_comparison_budgets.py::test_web_private_cache_filters_and_owner_replacement",
+        "tests/test_comparison_budgets.py::test_transient_windows_workspace_lock_recovers_before_export"
+      ],
+      "runtime_boundary": "Small synthetic budgets, native Windows Job isolation, contained temporary files and in-process clients."
+    },
+    {
+      "id": "DB-09",
+      "owner_prompt": "09",
+      "evidence_kind": "DAYBREAK_STATIC",
+      "audited_source": "src/mssql_database_documenter/git_export.py::_sanitize_profile_values",
+      "baseline_expectation": "The historical publication decision could admit typed values without independently verified field-specific review authority.",
+      "implementation": [
+        "src/mssql_database_documenter/git_export.py",
+        "src/mssql_database_documenter/publication_contract.py",
+        "src/mssql_database_documenter/publication_review.py",
+        "src/mssql_database_documenter/evidence_safety.py"
+      ],
+      "negative_tests": [
+        "tests/test_publication_review.py::test_native_unknown_values_and_labels_are_denied",
+        "tests/test_publication_review.py::test_private_review_rejects_stale_or_ambiguous_authority_without_export"
+      ],
+      "positive_tests": [
+        "tests/test_publication_review.py::test_review_grants_only_selected_fields_and_rechecks_original_values"
+      ],
+      "runtime_boundary": "The publisher and independent verifier use exact lawful synthetic typed values and canaries only."
+    },
+    {
+      "id": "R-01",
+      "owner_prompt": "07",
+      "evidence_kind": "INDEPENDENT_AUDIT",
+      "audited_source": "src/mssql_database_documenter/profiling/read_safety.py::evaluate_data_read_safety",
+      "baseline_expectation": "The audited evaluator did not fully attribute indirect computed dependencies to the final projected and predicate columns.",
+      "implementation": [
+        "src/mssql_database_documenter/profiling/read_safety.py",
+        "src/mssql_database_documenter/profiling/read_sql.py",
+        "src/mssql_database_documenter/profiling/stages.py",
+        "src/mssql_database_documenter/relationships/stages.py"
+      ],
+      "negative_tests": [
+        "tests/test_indirect_dependency_proof.py::test_indirect_unproved_metadata_stops_before_the_cursor",
+        "tests/test_indirect_dependency_proof.py::test_final_boundary_requires_the_current_run_proof_and_exact_sample"
+      ],
+      "positive_tests": [
+        "tests/test_indirect_dependency_proof.py::test_complete_indirect_chain_keeps_bounded_local_sample",
+        "tests/test_indirect_dependency_proof.py::test_physical_data_reads_keep_mode_bounds_and_exact_identities"
+      ],
+      "runtime_boundary": "Runtime guard and owning stages, actual SQL string validation, mocked final cursor calls."
+    },
+    {
+      "id": "R-02",
+      "owner_prompt": "10",
+      "evidence_kind": "INDEPENDENT_AUDIT",
+      "audited_source": "src/mssql_database_documenter/comparison/diff.py::compare_rows",
+      "baseline_expectation": "Historically not every identity and field flowing into a delta carried a compatible positive observation.",
+      "implementation": [
+        "src/mssql_database_documenter/comparison/normalizers.py",
+        "src/mssql_database_documenter/comparison/engine.py",
+        "src/mssql_database_documenter/comparison/diff.py",
+        "src/mssql_database_documenter/comparison/availability.py"
+      ],
+      "negative_tests": [
+        "tests/test_comparison_evidence_gate.py::test_duplicate_artifacts_contribute_no_comparison_payload",
+        "tests/test_comparison_evidence_gate.py::test_rejected_timeline_web_worker_and_exports_agree"
+      ],
+      "positive_tests": [
+        "tests/test_comparison.py::ComparisonTests::test_native_v1_extrema_changes_remain_comparable",
+        "tests/test_partial_profile_evidence.py::PartialProfileEvidenceTests::test_producer_loader_comparison_and_all_export_formats_preserve_sources"
+      ],
+      "runtime_boundary": "Positive and negative shaped metrics, direct and worker comparisons, Web pages and exported records."
+    },
+    {
+      "id": "R-03",
+      "owner_prompt": "11",
+      "evidence_kind": "INDEPENDENT_AUDIT",
+      "audited_source": "src/mssql_database_documenter/comparison/source_identity.py::pair_context",
+      "baseline_expectation": "Historical source and permission fingerprints did not establish positive completion of the missing side's registered category query.",
+      "implementation": [
+        "src/mssql_database_documenter/comparison/source_identity.py",
+        "src/mssql_database_documenter/comparison/coverage.py",
+        "src/mssql_database_documenter/comparison/loaders.py",
+        "src/mssql_database_documenter/comparison/diff.py"
+      ],
+      "negative_tests": [
+        "tests/test_permission_aware_comparison.py::test_database_capability_and_reader_scope_never_alone_prove_absence",
+        "tests/test_permission_aware_comparison.py::test_missing_or_contradictory_coverage_proof_is_not_promoted"
+      ],
+      "positive_tests": [
+        "tests/test_permission_aware_comparison.py::test_completed_empty_view_query_proves_only_in_b_and_reverse",
+        "tests/test_permission_aware_comparison.py::test_history_requires_ordered_windows_and_compatible_scope"
+      ],
+      "runtime_boundary": "Actual guarded producer receipts with synthetic cursor and two-/three-run cross-source and history pairs."
+    }
+  ],
+  "historical_test_replacements": {
+    "tests/test_agent_lineage.py::SqlAgentLineageTests::test_agent_query_remains_select_only_and_raw_command_is_internal": {
+      "test": "tests/test_agent_lineage.py::test_only_fixed_catalogue_executes_with_exact_scope_and_lineage_parameter",
+      "reason": "The fixed catalogue stays read-only. The gated lineage flag admits raw command bytes for local analysis only."
+    },
+    "tests/test_agent_lineage.py::SqlAgentLineageTests::test_exec_is_classified_as_a_static_call": {
+      "test": "tests/test_agent_lineage.py::test_static_pipeline_projects_only_local_catalogued_names_and_structural_data",
+      "reason": "Verified local procedure references still produce a static CALL without persisting command text."
+    },
+    "tests/test_agent_lineage.py::SqlAgentLineageTests::test_insert_select_produces_read_and_write_edges": {
+      "test": "tests/test_agent_lineage.py::test_static_pipeline_projects_only_local_catalogued_names_and_structural_data",
+      "reason": "Verified local read and write edges remain. The new contract withholds the command body."
+    },
+    "tests/test_agent_lineage.py::SqlAgentLineageTests::test_three_part_name_is_cross_database_inference": {
+      "test": "tests/test_v314_targeted_boundaries.py::test_agent_opaque_steps_keep_structural_evidence_without_targets[three-part]",
+      "reason": "The historical cross-database target is now opaque. No target fields or text persist."
+    },
+    "tests/test_agent_lineage.py::SqlAgentLineageTests::test_external_tsql_construct_is_opaque_and_does_not_leak_arguments": {
+      "test": "tests/test_v314_targeted_boundaries.py::test_agent_opaque_steps_keep_structural_evidence_without_targets[opaque-provider]",
+      "reason": "The provider and argument remain withheld. No invented target is recorded."
+    },
+    "tests/test_agent_lineage.py::SqlAgentLineageTests::test_dynamic_sql_is_opaque_and_its_text_is_not_persistable": {
+      "test": "tests/test_v314_targeted_boundaries.py::test_agent_opaque_steps_keep_structural_evidence_without_targets[dynamic-tsql]",
+      "reason": "The job, references and pipeline retain dynamic opacity, with no command text."
+    },
+    "tests/test_agent_lineage.py::SqlAgentLineageTests::test_powershell_fake_secret_never_leaves_analyzer": {
+      "test": "tests/test_v314_targeted_boundaries.py::test_agent_opaque_steps_keep_structural_evidence_without_targets[powershell]",
+      "reason": "The subsystem, opaque edge and valid digest persist. Fixture arguments do not."
+    },
+    "tests/test_agent_lineage.py::SqlAgentLineageTests::test_cmdexec_and_ssis_are_opaque_external_invocations": {
+      "test": "tests/test_v314_targeted_boundaries.py::test_agent_opaque_steps_keep_structural_evidence_without_targets",
+      "reason": "CmdExec and SSIS each remain opaque external steps and omit argument text and paths."
+    },
+    "tests/test_agent_lineage.py::SqlAgentLineageTests::test_prompt_stage_persists_safe_artifacts_and_merges_edges": {
+      "test": "tests/test_agent_lineage.py::test_current_method_retains_safe_evidence_through_stage_and_consumers",
+      "reason": "The actual stage yields minimized catalogue, lineage and pipeline fields consumed through guarded readers."
+    },
+    "tests/test_agent_lineage.py::SqlAgentLineageTests::test_contract_advertises_both_agent_lineage_outputs": {
+      "test": "tests/test_agent_lineage.py::test_dynamic_agent_command_stays_opaque_and_registered_artifacts_remain",
+      "reason": "Both lineage artifacts remain in the output and discovery capability contracts."
+    },
+    "tests/test_agent_lineage.py::SqlAgentLineageTests::test_analyzer_source_contains_no_execution_primitives": {
+      "test": "tests/test_v314_targeted_boundaries.py::test_agent_analyzer_has_no_execution_primitives",
+      "reason": "The preserved static check covers the same execution primitives."
+    }
+  }
+}

@@ -2,14 +2,52 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from pathlib import Path
+from dataclasses import dataclass, field, replace
+from ipaddress import IPv6Address
 import os
+from pathlib import Path
+import re
 from typing import Mapping
 
 
 class ConfigurationError(ValueError):
     """Raised when required or invalid configuration is encountered."""
+
+
+class TransportConfigurationError(ConfigurationError):
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(f"{code}. {message}")
+
+
+_SQL_DRIVERS = {
+    name.casefold(): name for name in ("ODBC Driver 17 for SQL Server", "ODBC Driver 18 for SQL Server")
+}
+_SQL_HOSTNAME = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?\.?")
+_SQL_INSTANCE_NAME = re.compile(r"[A-Za-z0-9_$-]+")
+
+
+def _sql_tcp_endpoint(server: str) -> str:
+    value = server.strip()
+    if value[:4].casefold() == "tcp:":
+        value = value[4:]
+    address, port_separator, port = value.partition(",")
+    host, instance_separator, instance = address.partition("\\")
+    if ":" in host:
+        try:
+            IPv6Address(host.removeprefix("[").removesuffix("]"))
+            valid_host = host.startswith("[") == host.endswith("]") and "%" not in host
+        except ValueError:
+            valid_host = False
+    else:
+        valid_host = bool(_SQL_HOSTNAME.fullmatch(host))
+    valid_port = not port_separator or bool(re.fullmatch(r"[0-9]{1,5}", port) and 1 <= int(port) <= 65535)
+    valid_instance = not instance_separator or bool(_SQL_INSTANCE_NAME.fullmatch(instance))
+    if not valid_host or not valid_port or not valid_instance:
+        raise TransportConfigurationError(
+            "MSSQL_TCP_ENDPOINT_REQUIRED", "Use a TCP hostname or address with an optional instance or port.",
+        )
+    return f"tcp:{value}"
 
 
 TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
@@ -84,15 +122,15 @@ def _validate_database_tuple(values: tuple[str, ...], *, configured: bool) -> tu
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    server: str = ""
+    server: str = field(default="", repr=False)
     databases: tuple[str, ...] = ()
     configured_databases: tuple[str, ...] = ()
-    driver: str = "ODBC Driver 18 for SQL Server"
+    driver: str = field(default="ODBC Driver 18 for SQL Server", repr=False)
     trusted_connection: bool = True
-    username: str = ""
-    password: str = ""
-    encrypt: bool = False
-    trust_server_certificate: bool = True
+    username: str = field(default="", repr=False)
+    password: str = field(default="", repr=False)
+    encrypt: bool = True
+    trust_server_certificate: bool = False
     query_timeout_seconds: int = 60
     discovery_mode: str = "metadata+logic"
     profile_sample_rows: int = 100
@@ -113,7 +151,11 @@ class Settings:
     full_readonly_relationship_threshold: int = 5_000_000
     full_readonly_low_cardinality_limit: int = 200
     full_readonly_extended_validation: bool = True
-    discover_sql_agent_jobs: bool = True
+    discover_sql_agent_jobs: bool = False
+    sql_agent_approved_database: str = ""
+    sql_agent_approved_principal_sha256: str = ""
+    sql_agent_approve_static_lineage: bool = False
+    sql_agent_requested: bool = False
     discover_security_metadata: bool = False
     output_root: Path = Path("output")
     git_export_root: Path = Path("git_export")
@@ -125,7 +167,8 @@ class Settings:
     enable_three_run_comparison: bool = True
     sensitivity_overrides_file: Path = Path("config/sensitivity_overrides.toml")
     git_export_sample_policy: str = "exclude"
-    git_export_profile_value_policy: str = "mask_unknown_text"
+    git_export_profile_value_policy: str = "aggregate_only"
+    git_export_value_review_file: Path | None = None
 
     @classmethod
     def from_environment(
@@ -156,7 +199,7 @@ class Settings:
         if git_export_sample_policy not in VALID_GIT_EXPORT_SAMPLE_POLICIES:
             raise ConfigurationError("GIT_EXPORT_SAMPLE_POLICY must be exclude or masked_only")
         git_export_profile_value_policy = _get(
-            merged, "GIT_EXPORT_PROFILE_VALUE_POLICY", "mask_unknown_text"
+            merged, "GIT_EXPORT_PROFILE_VALUE_POLICY", "aggregate_only"
         ).strip().casefold()
         if git_export_profile_value_policy not in VALID_GIT_EXPORT_PROFILE_VALUE_POLICIES:
             raise ConfigurationError(
@@ -170,6 +213,7 @@ class Settings:
         sample_large_tables = _parse_bool(_get(merged, "SAMPLE_LARGE_TABLES", "true"), "SAMPLE_LARGE_TABLES")
         sample_row_limit = _parse_int(_get(merged, "SAMPLE_ROW_LIMIT", str(legacy_sample_rows)), "SAMPLE_ROW_LIMIT", minimum=1)
 
+        review_path = _get(merged, "GIT_EXPORT_VALUE_REVIEW_FILE").strip()
         return cls(
             server=_get(merged, "MSSQL_SERVER").strip(),
             databases=databases,
@@ -178,8 +222,8 @@ class Settings:
             trusted_connection=_parse_bool(_get(merged, "MSSQL_TRUSTED_CONNECTION", "true"), "MSSQL_TRUSTED_CONNECTION"),
             username=_get(merged, "MSSQL_USERNAME").strip(),
             password=_get(merged, "MSSQL_PASSWORD"),
-            encrypt=_parse_bool(_get(merged, "MSSQL_ENCRYPT", "no"), "MSSQL_ENCRYPT"),
-            trust_server_certificate=_parse_bool(_get(merged, "MSSQL_TRUST_SERVER_CERTIFICATE", "yes"), "MSSQL_TRUST_SERVER_CERTIFICATE"),
+            encrypt=_parse_bool(_get(merged, "MSSQL_ENCRYPT", "yes"), "MSSQL_ENCRYPT"),
+            trust_server_certificate=_parse_bool(_get(merged, "MSSQL_TRUST_SERVER_CERTIFICATE", "no"), "MSSQL_TRUST_SERVER_CERTIFICATE"),
             query_timeout_seconds=_parse_int(_get(merged, "MSSQL_QUERY_TIMEOUT_SECONDS", "60"), "MSSQL_QUERY_TIMEOUT_SECONDS", minimum=1),
             discovery_mode=mode,
             profile_sample_rows=sample_row_limit,
@@ -200,7 +244,12 @@ class Settings:
             full_readonly_relationship_threshold=_parse_int(_get(merged, "FULL_READONLY_RELATIONSHIP_THRESHOLD", "5000000"), "FULL_READONLY_RELATIONSHIP_THRESHOLD", minimum=1),
             full_readonly_low_cardinality_limit=_parse_int(_get(merged, "FULL_READONLY_LOW_CARDINALITY_LIMIT", "200"), "FULL_READONLY_LOW_CARDINALITY_LIMIT", minimum=1),
             full_readonly_extended_validation=_parse_bool(_get(merged, "FULL_READONLY_EXTENDED_VALIDATION", "true"), "FULL_READONLY_EXTENDED_VALIDATION"),
-            discover_sql_agent_jobs=_parse_bool(_get(merged, "DISCOVER_SQL_AGENT_JOBS", "true"), "DISCOVER_SQL_AGENT_JOBS"),
+            discover_sql_agent_jobs=_parse_bool(_get(merged, "DISCOVER_SQL_AGENT_JOBS", "false"), "DISCOVER_SQL_AGENT_JOBS"),
+            sql_agent_approved_database=_get(merged, "SQL_AGENT_APPROVED_DATABASE").strip(),
+            sql_agent_approved_principal_sha256=_get(merged, "SQL_AGENT_APPROVED_PRINCIPAL_SHA256").strip().upper(),
+            sql_agent_approve_static_lineage=_parse_bool(
+                _get(merged, "SQL_AGENT_APPROVE_STATIC_LINEAGE", "false"), "SQL_AGENT_APPROVE_STATIC_LINEAGE",
+            ),
             discover_security_metadata=_parse_bool(_get(merged, "DISCOVER_SECURITY_METADATA", "false"), "DISCOVER_SECURITY_METADATA"),
             output_root=Path(_get(merged, "OUTPUT_ROOT", "output")),
             git_export_root=Path(_get(merged, "GIT_EXPORT_ROOT", "git_export")),
@@ -213,6 +262,7 @@ class Settings:
             sensitivity_overrides_file=Path(_get(merged, "SENSITIVITY_OVERRIDES_FILE", "config/sensitivity_overrides.toml")),
             git_export_sample_policy=git_export_sample_policy,
             git_export_profile_value_policy=git_export_profile_value_policy,
+            git_export_value_review_file=Path(review_path) if review_path else None,
         )
 
     def with_database_override(self, database: object | None) -> "Settings":
@@ -248,6 +298,8 @@ class Settings:
         if required and not selected:
             raise ConfigurationError("A configured database selection is required for a live operation")
         for database in selected:
+            if database.casefold() == "msdb":
+                raise ConfigurationError("msdb is reserved for the separately authorized SQL Agent capability")
             if database not in allowlist:
                 raise ConfigurationError("Database selection is not in the configured allowlist")
         return selected
@@ -266,33 +318,54 @@ class Settings:
             raise ConfigurationError(f"--mode must be one of: {', '.join(sorted(VALID_MODES))}")
         return replace(self, discovery_mode=normalized)
 
-    def validate_for_connection(self) -> None:
-        if not self.server:
-            raise ConfigurationError("MSSQL_SERVER is required for a live connection")
+    def transport_configuration(self) -> tuple[str, str]:
+        """Return the approved driver and checked TCP endpoint without resolving it."""
+        if self.encrypt is not True:
+            raise TransportConfigurationError("MSSQL_ENCRYPTION_REQUIRED", "Set MSSQL_ENCRYPT=yes.")
+        if self.trust_server_certificate is not False:
+            raise TransportConfigurationError(
+                "MSSQL_CERTIFICATE_VALIDATION_REQUIRED", "Set MSSQL_TRUST_SERVER_CERTIFICATE=no.",
+            )
+        driver = _SQL_DRIVERS.get(self.driver.strip().casefold())
+        if not driver:
+            raise TransportConfigurationError(
+                "MSSQL_DRIVER_UNSUPPORTED", "Select Microsoft ODBC Driver 17 or 18 for SQL Server.",
+            )
+        endpoint = _sql_tcp_endpoint(self.server) if self.server else ""
+        return driver, endpoint
+
+    def validate_for_connection(self) -> tuple[str, str]:
+        transport = self.transport_configuration()
+        if not transport[1]:
+            raise TransportConfigurationError("MSSQL_ENDPOINT_REQUIRED", "Set MSSQL_SERVER for a live connection.")
         self.selected_databases(required=True)
-        if not self.driver:
-            raise ConfigurationError("MSSQL_DRIVER is required for a live connection")
         if self.trusted_connection:
             if self.username or self.password:
                 raise ConfigurationError("Do not set SQL credentials when MSSQL_TRUSTED_CONNECTION=true")
         elif not self.username or not self.password:
             raise ConfigurationError("MSSQL_USERNAME and MSSQL_PASSWORD are required for SQL authentication")
+        return transport
 
     def validate_for_web(self) -> None:
         if self.web_host.casefold() not in LOOPBACK_HOSTS:
             raise ConfigurationError("WEB_HOST must be a loopback host (127.0.0.1, localhost, or ::1)")
-        if self.web_port > 65535:
+        if not 1 <= self.web_port <= 65535:
             raise ConfigurationError("WEB_PORT must be between 1 and 65535")
         if self.max_concurrent_discovery_jobs != 1:
             raise ConfigurationError("v3 permits exactly one concurrent discovery job per configured server")
 
     def sanitized(self) -> dict[str, object]:
-        server = "[SANITIZED]" if self.server and self.sanitize_server_name else self.server
+        try:
+            _driver, endpoint = self.transport_configuration()
+            transport_status = "READY_FOR_TEST" if endpoint else "NOT_CONFIGURED"
+        except TransportConfigurationError as exc:
+            transport_status = exc.code
         return {
-            "server": server or "[NOT CONFIGURED]",
+            "server": "[SANITIZED]" if self.server else "[NOT CONFIGURED]",
+            "transport_status": transport_status,
             "databases": list(self.databases),
             "configured_databases": list(self.database_allowlist()),
-            "driver": self.driver,
+            "driver": _SQL_DRIVERS.get(self.driver.strip().casefold(), "[UNSUPPORTED DRIVER]"),
             "trusted_connection": self.trusted_connection,
             "username": "[REDACTED]" if self.username else "[NOT SET]",
             "password": "[REDACTED]" if self.password else "[NOT SET]",
@@ -319,10 +392,11 @@ class Settings:
             "full_readonly_low_cardinality_limit": self.full_readonly_low_cardinality_limit,
             "full_readonly_extended_validation": self.full_readonly_extended_validation,
             "discover_sql_agent_jobs": self.discover_sql_agent_jobs,
+            "sql_agent_requested": self.sql_agent_requested,
             "discover_security_metadata": self.discover_security_metadata,
             "output_root": str(self.output_root),
             "git_export_root": str(self.git_export_root),
-            "sanitize_server_name": self.sanitize_server_name,
+            "sanitize_server_name": True,
             "web_host": self.web_host,
             "web_port": self.web_port,
             "web_auto_open_browser": self.web_auto_open_browser,

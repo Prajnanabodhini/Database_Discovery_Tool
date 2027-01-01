@@ -6,6 +6,8 @@ import unittest
 from unittest.mock import MagicMock, call, patch
 
 from mssql_database_documenter.contracts import DISCOVERY_CAPABILITY_MATRIX, EVIDENCE_CLASSES, EXTRA_OUTPUTS, REQUIRED_OUTPUTS
+from read_safety_test_support import observe_fixture_catalogues
+
 from mssql_database_documenter.config import Settings
 from mssql_database_documenter.fullrun import DiscoveryCancelled, SequentialRun, _classification, _definition_references, _is_access_limitation, _known_row_estimate, _mask, _qid, _static_column_references, _type_family, _within_safety_threshold, run_all
 from mssql_database_documenter.programmable_queries import PROGRAMMABLE_QUERIES, SQL_AGENT_QUERY
@@ -76,7 +78,7 @@ class FullRunTests(unittest.TestCase):
             )
             run = SequentialRun(settings, "School")
             run.data = {
-                "columns": [{"schema_name": "dbo", "object_name": "Person", "column_name": "EmailAddress", "data_type": "nvarchar", "object_type": "USER_TABLE", "is_computed": False, "column_id": 1}],
+                "columns": [{"schema_name": "dbo", "object_name": "Person", "column_name": "EmailAddress", "data_type": "nvarchar", "object_type": "USER_TABLE", "object_id": 1, "is_computed": False, "is_hidden": False, "column_id": 1}],
                 "table_sizes": [{"schema_name": "dbo", "object_name": "Person", "row_count": 1}],
                 "extended_properties": [],
                 "tables": [{"schema_name": "dbo", "object_name": "Person", "object_id": 1}],
@@ -85,6 +87,7 @@ class FullRunTests(unittest.TestCase):
                 "security_predicates": [],
             }
             run.fetch_dynamic = MagicMock(return_value=[{"total_rows": 1, "non_null_count": 1, "distinct_count": None, "minimum_value": "person@example.test", "maximum_value": "person@example.test", "empty_string_count": 0, "whitespace_string_count": 0, "minimum_length": 19, "maximum_length": 19}])
+            observe_fixture_catalogues(run)
             run.prompt07_profile()
             row = run.data["column_profile"][0]
             self.assertEqual(row["sensitivity_category"], "PII")

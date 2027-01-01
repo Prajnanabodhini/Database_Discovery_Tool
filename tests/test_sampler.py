@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock
 
+from read_safety_test_support import observe_fixture_catalogues
+
 from mssql_database_documenter.config import Settings
 from mssql_database_documenter.fullrun import SequentialRun
 from mssql_database_documenter.profiling.sampler import (
@@ -305,19 +307,19 @@ class SamplerTests(unittest.TestCase):
                     {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "object_id": 42, "column_name": "StudentId", "column_id": 1, "data_type": "int", "is_computed": False, "is_hidden": False},
                     {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "object_id": 42, "column_name": "StudNm", "column_id": 2, "data_type": "nvarchar", "is_computed": False, "is_hidden": False},
                     {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "object_id": 42, "column_name": "RemoteComputed", "column_id": 3, "data_type": "int", "is_computed": True, "is_hidden": False},
-                    {"schema_name": "reporting", "object_name": "StudentView", "object_type": "VIEW", "column_name": "EmailAddress", "column_id": 1, "data_type": "nvarchar", "is_computed": False, "is_hidden": False},
+                    {"schema_name": "reporting", "object_name": "StudentView", "object_id": 43, "object_type": "VIEW", "column_name": "EmailAddress", "column_id": 1, "data_type": "nvarchar", "is_computed": False, "is_hidden": False},
                 ],
                 "table_sizes": [{"schema_name": "dbo", "object_name": "Student", "row_count": 50_000}],
                 "primary_keys": [{"schema_name": "dbo", "object_name": "Student", "column_name": "StudentId", "key_ordinal": 1}],
                 "indexes": [], "extended_properties": [],
                 "views": [{
-                    "schema_name": "reporting", "object_name": "StudentView",
+                    "schema_name": "reporting", "object_name": "StudentView", "object_id": 43,
                     "definition_available": True,
                     "definition_sanitized": "CREATE VIEW reporting.StudentView AS SELECT EmailAddress FROM dbo.Student",
                     "dynamic_sql_present": False,
                 }],
                 "dependencies": [{
-                    "source_schema": "reporting", "source_object": "StudentView",
+                    "source_schema": "reporting", "source_object": "StudentView", "source_object_id": 43,
                     "target_schema": "dbo", "target_object": "Student",
                     "referenced_id": 42, "source_column_id": 1,
                     "target_column_id": 2, "target_column": "StudNm",
@@ -341,6 +343,7 @@ class SamplerTests(unittest.TestCase):
                 raise AssertionError(sql)
 
             run.fetch_dynamic = MagicMock(side_effect=rows_for)
+            observe_fixture_catalogues(run)
             run.prompt08_samples()
             self.assertEqual(run.fetch_dynamic.call_count, 2)
             sql_statements = [call.args[0] for call in run.fetch_dynamic.call_args_list]
@@ -373,18 +376,18 @@ class SamplerTests(unittest.TestCase):
             )
             run.data = {
                 "columns": [
-                    {"schema_name": "reporting", "object_name": "SlowView", "object_type": "VIEW", "column_name": "StudNm", "column_id": 1, "data_type": "nvarchar", "is_computed": False, "is_hidden": False},
+                    {"schema_name": "reporting", "object_name": "SlowView", "object_id": 44, "object_type": "VIEW", "column_name": "StudNm", "column_id": 1, "data_type": "nvarchar", "is_computed": False, "is_hidden": False},
                     {"schema_name": "dbo", "object_name": "Student", "object_type": "USER_TABLE", "object_id": 42, "column_name": "StudNm", "column_id": 1, "data_type": "nvarchar", "is_computed": False, "is_hidden": False},
                 ],
                 "table_sizes": [], "primary_keys": [], "indexes": [], "extended_properties": [],
                 "views": [{
-                    "schema_name": "reporting", "object_name": "SlowView",
+                    "schema_name": "reporting", "object_name": "SlowView", "object_id": 44,
                     "definition_available": True,
                     "definition_sanitized": "CREATE VIEW reporting.SlowView AS SELECT StudNm FROM dbo.Student",
                     "dynamic_sql_present": False,
                 }],
                 "dependencies": [{
-                    "source_schema": "reporting", "source_object": "SlowView",
+                    "source_schema": "reporting", "source_object": "SlowView", "source_object_id": 44,
                     "target_schema": "dbo", "target_object": "Student",
                     "referenced_id": 42, "source_column_id": 1,
                     "target_column_id": 1, "target_column": "StudNm",
@@ -395,12 +398,13 @@ class SamplerTests(unittest.TestCase):
                 "static_references": [], "synonyms": [],
             }
             run.fetch_dynamic = MagicMock(side_effect=RuntimeError("HYT00 query timeout"))
+            observe_fixture_catalogues(run)
             run.prompt08_samples()
             with run.artifact("SAMPLE_INDEX.csv").open("r", encoding="utf-8-sig", newline="") as handle:
                 rows = {row["object_name"]: row for row in csv.DictReader(handle)}
             row = rows["SlowView"]
             self.assertEqual(row["status"], "FAILED_TIMEOUT")
-            self.assertEqual(row["returned_rows"], "0")
+            self.assertEqual(row["returned_rows"], "")
             self.assertEqual(row["object_type"], "VIEW")
 
     def test_external_view_is_skipped_in_safe_and_full_modes_with_coverage(self) -> None:
@@ -416,19 +420,19 @@ class SamplerTests(unittest.TestCase):
                 )
                 run.data = {
                     "columns": [{
-                        "schema_name": "reporting", "object_name": "ExternalView",
+                        "schema_name": "reporting", "object_name": "ExternalView", "object_id": 45,
                         "object_type": "VIEW", "column_name": "StudNm",
                         "column_id": 1, "data_type": "nvarchar",
                         "is_computed": False, "is_hidden": False,
                     }],
                     "views": [{
-                        "schema_name": "reporting", "object_name": "ExternalView",
+                        "schema_name": "reporting", "object_name": "ExternalView", "object_id": 45,
                         "definition_available": True,
                         "definition_sanitized": "CREATE VIEW reporting.ExternalView AS SELECT StudNm FROM OtherDb.dbo.Student",
                         "dynamic_sql_present": False,
                     }],
                     "dependencies": [{
-                        "source_schema": "reporting", "source_object": "ExternalView",
+                        "source_schema": "reporting", "source_object": "ExternalView", "source_object_id": 45,
                         "target_database": "OtherDb", "target_schema": "dbo",
                         "target_object": "Student", "referenced_id": "",
                     }],
@@ -440,6 +444,7 @@ class SamplerTests(unittest.TestCase):
                 run.fetch_dynamic = MagicMock(
                     side_effect=AssertionError("external view queried"),
                 )
+                observe_fixture_catalogues(run)
                 run.prompt08_samples()
                 run.fetch_dynamic.assert_not_called()
                 row = run.data["sample_index"][0]
@@ -450,7 +455,7 @@ class SamplerTests(unittest.TestCase):
                 ) as handle:
                     persisted = next(csv.DictReader(handle))
                 self.assertEqual(persisted["status"], VIEW_SAMPLE_DENIED_STATUS)
-                self.assertEqual(persisted["returned_rows"], "0")
+                self.assertEqual(persisted["returned_rows"], "")
                 run._write_control_files(final=False)
                 coverage = run.artifact("DISCOVERY_COVERAGE.md").read_text(
                     encoding="utf-8",

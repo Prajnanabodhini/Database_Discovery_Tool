@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import csv
 import json
 from pathlib import Path
 from typing import Any, Iterable
 
+from .csv_contract import write_table
 from .safety import validate_read_only_sql
 
 
@@ -27,13 +27,12 @@ def markdown_table(rows: Iterable[dict[str, Any]], columns: tuple[str, ...]) -> 
     return lines
 
 
-def write_csv(path: Path, columns: Iterable[str], rows: Iterable[dict[str, Any]]) -> None:
-    headers = list(columns)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=headers, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(rows)
+def write_csv(
+    path: Path, columns: Iterable[str], rows: Iterable[dict[str, Any]], *,
+    spreadsheet: bool = False, strict_rows: bool = False,
+) -> None:
+    """Write private machine evidence or an explicitly selected presentation."""
+    write_table(path, columns, rows, spreadsheet=spreadsheet, strict_rows=strict_rows)
 
 
 def write_markdown(path: Path, text: str) -> None:
