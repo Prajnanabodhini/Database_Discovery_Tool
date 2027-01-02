@@ -102,6 +102,9 @@ if os.name == "nt":
     _final_name = _kernel.GetFinalPathNameByHandleW
     _final_name.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
     _final_name.restype = wintypes.DWORD
+    _long_name = _kernel.GetLongPathNameW
+    _long_name.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    _long_name.restype = wintypes.DWORD
     _close = _kernel.CloseHandle
     _close.argtypes = [wintypes.HANDLE]
     _close.restype = wintypes.BOOL
@@ -127,8 +130,17 @@ if os.name == "nt":
         if len(buffer) <= length <= 32768:
             buffer = ctypes.create_unicode_buffer(length + 1)
             length = _final_name(handle, buffer, len(buffer), 0)
-        if not length or length >= len(buffer) or buffer.value.casefold() != native_path(path).casefold():
-            raise ArtifactAccessError("Artifact handle does not match its verified local path")
+        if 0 < length < len(buffer):
+            final_path = buffer.value.casefold()
+            requested = native_path(path)
+            if final_path == requested.casefold():
+                return
+            # Windows returns long names for the held handle. Expand the requested
+            # spelling independently and still require it to match the final path.
+            length = _long_name(requested, buffer, len(buffer))
+            if 0 < length < len(buffer) and final_path == buffer.value.casefold():
+                return
+        raise ArtifactAccessError("Artifact handle does not match its verified local path")
 
     def _win_open(path: Path, *, data: bool = False) -> tuple[int, _FileInfo]:
         # Ancestors are kept open without delete sharing. The file handle also

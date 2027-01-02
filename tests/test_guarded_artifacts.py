@@ -33,6 +33,63 @@ def test_guarded_read_and_invalid_relative_names(tmp_path):
         guard.read("directory")
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows short-name aliases")
+def test_windows_guard_accepts_an_ordinary_artifact_through_short_names(tmp_path):
+    import ctypes
+    from ctypes import wintypes
+    from pathlib import Path
+
+    root = tmp_path / "Documenter Synthetic Evidence"
+    directory = root / "Documenter Synthetic Reports"
+    directory.mkdir(parents=True)
+    original = directory / "Documenter Synthetic Note.txt"
+    payload = b"ordinary synthetic artifact"
+    original.write_bytes(payload)
+
+    get_short_name = ctypes.WinDLL("kernel32", use_last_error=True).GetShortPathNameW
+    get_short_name.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    get_short_name.restype = wintypes.DWORD
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = get_short_name(str(original), buffer, len(buffer))
+    if not 0 < length < len(buffer):
+        pytest.skip("Windows could not provide a short name for the synthetic fixture")
+    short_file = Path(buffer.value)
+    short_root = short_file.parents[1]
+    relative = short_file.relative_to(short_root)
+    if (
+        short_root.name.casefold() == root.name.casefold()
+        or short_file.parent.name.casefold() == directory.name.casefold()
+        or short_file.name.casefold() == original.name.casefold()
+    ):
+        pytest.skip("8.3 alias creation is unavailable for the synthetic fixture")
+
+    assert original.samefile(short_file)
+    assert ArtifactTree(root).read(original.relative_to(root)) == payload
+    with ArtifactTree(short_root).pinned() as guard:
+        assert guard.names(relative.parent) == [original.name]
+        assert guard.metadata(relative).st_size == len(payload)
+        assert guard.read(relative) == payload
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native path identity verification")
+@pytest.mark.parametrize("exists", [True, False])
+def test_windows_guard_rejects_a_handle_for_a_different_path(tmp_path, exists):
+    from mssql_database_documenter import artifact_access
+
+    source = tmp_path / "ordinary.txt"
+    source.write_bytes(b"ordinary synthetic artifact")
+    other = tmp_path / "different.txt"
+    if exists:
+        other.write_bytes(b"another synthetic artifact")
+
+    handle, _ = artifact_access._win_open(source)
+    try:
+        with pytest.raises(ArtifactAccessError, match="handle does not match"):
+            artifact_access._verify_final_path(handle, other)
+    finally:
+        artifact_access._close(handle)
+
+
 @pytest.mark.parametrize("location", ["inside", "outside"])
 def test_guarded_read_rejects_redirected_directory(location, tmp_path):
     root = tmp_path / "evidence"
